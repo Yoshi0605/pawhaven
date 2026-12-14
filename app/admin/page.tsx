@@ -429,15 +429,15 @@ export default function AdminConsolePage() {
   // Sign-In Screen
   if (!unlocked) {
     return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-stone-200 rounded-2xl p-8 shadow-xs space-y-6">
+      <div className="min-h-screen bg-[#f6f3fa] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-violet-200 rounded-2xl p-8 shadow-xs space-y-6 animate-fade-up">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-violet-800">
               <Lock className="w-4 h-4" />
               Pawhaven Operations
             </div>
-            <h1 className="text-2xl font-bold text-stone-900 mt-1">Staff Admin Sign In</h1>
-            <p className="text-sm text-stone-600 mt-1">
+            <h1 className="text-2xl font-bold text-zinc-950 mt-1">Staff Admin Sign In</h1>
+            <p className="text-sm text-zinc-700 mt-1">
               Verify both your staff password and authorized Google admin account to manage live shelter records.
             </p>
           </div>
@@ -445,11 +445,11 @@ export default function AdminConsolePage() {
           {/* Step 1: Server Passcode with Visibility Toggle */}
           <form onSubmit={handlePasswordSubmit} className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-stone-700">
+              <label className="block text-xs font-semibold text-zinc-800">
                 1. {needsSetup ? 'Set Initial Admin Password (8+ chars)' : 'Admin Password'}
               </label>
               {bearerToken && (
-                <span className="text-xs font-semibold text-emerald-700">Verified</span>
+                <span className="text-xs font-semibold text-violet-800">Verified</span>
               )}
             </div>
             <div className="relative">
@@ -460,13 +460,13 @@ export default function AdminConsolePage() {
                 placeholder={bearerToken ? 'Password verified' : 'Enter staff password'}
                 disabled={Boolean(bearerToken)}
                 required={!bearerToken}
-                className="w-full pl-3.5 pr-11 py-2.5 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-stone-50"
+                className="w-full pl-3.5 pr-11 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700 disabled:bg-zinc-50"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((s) => !s)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-stone-500 hover:text-stone-800 rounded-md cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -475,7 +475,7 @@ export default function AdminConsolePage() {
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full py-2.5 bg-stone-900 hover:bg-stone-800 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                className="w-full py-2.5 bg-[#22133B] hover:bg-[#311C54] text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {authBusy ? 'Verifying...' : needsSetup ? 'Claim Admin Password' : 'Verify Password'}
               </button>
@@ -483,23 +483,23 @@ export default function AdminConsolePage() {
           </form>
 
           {/* Step 2: Authorized Google Account */}
-          <div className="pt-4 border-t border-stone-200 space-y-3">
+          <div className="pt-4 border-t border-violet-100 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-stone-700">2. Google Admin Account</span>
+              <span className="text-xs font-semibold text-zinc-800">2. Google Admin Account</span>
               {isAdminGoogle && (
-                <span className="text-xs font-semibold text-emerald-700">Connected</span>
+                <span className="text-xs font-semibold text-violet-800">Connected</span>
               )}
             </div>
             {isAdminGoogle ? (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex items-center justify-between gap-2">
+              <div className="p-3 bg-violet-50 border border-violet-200 rounded-lg text-xs text-violet-950 flex items-center justify-between gap-2">
                 <span className="truncate font-medium">{googleUser?.email}</span>
-                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                <ShieldCheck className="w-4 h-4 text-violet-800 shrink-0" />
               </div>
             ) : (
               <button
                 type="button"
                 onClick={handleGoogleAdminSignIn}
-                className="w-full py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 bg-violet-800 hover:bg-violet-900 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
               >
                 Sign in with Admin Google ({ADMIN_EMAIL})
               </button>
@@ -509,7 +509,7 @@ export default function AdminConsolePage() {
           {authError && <p className="text-xs text-red-600 font-medium">{authError}</p>}
 
           <div className="pt-2 text-center">
-            <Link href="/" className="text-xs text-stone-500 hover:text-stone-800">
+            <Link href="/" className="text-xs text-zinc-600 hover:text-zinc-950">
               Return to Public Site
             </Link>
           </div>
@@ -530,12 +530,12 @@ export default function AdminConsolePage() {
     adoptionFilter === 'all' ? adoptions : adoptions.filter((a) => a.status === adoptionFilter);
 
   return (
-    <div className="min-h-screen bg-stone-50 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#f6f3fa] flex flex-col lg:flex-row">
       {/* Sidebar */}
-      <aside className="w-full lg:w-64 bg-stone-900 text-stone-100 p-5 flex flex-col gap-6 shrink-0">
+      <aside className="w-full lg:w-64 bg-[#1E1035] text-violet-100 p-5 flex flex-col gap-6 shrink-0">
         <div>
           <div className="text-lg font-bold tracking-tight text-white">Pawhaven</div>
-          <div className="text-xs text-stone-400 mt-0.5 truncate">{googleUser?.email}</div>
+          <div className="text-xs text-violet-300 mt-0.5 truncate">{googleUser?.email}</div>
         </div>
 
         <nav className="flex lg:flex-col gap-1.5 overflow-x-auto">
@@ -543,7 +543,7 @@ export default function AdminConsolePage() {
             type="button"
             onClick={() => setTab('reports')}
             className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'reports' ? 'bg-emerald-700 text-white' : 'text-stone-300 hover:bg-stone-800'
+              tab === 'reports' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
             }`}
           >
             <span>Rescue Reports</span>
@@ -553,7 +553,7 @@ export default function AdminConsolePage() {
             type="button"
             onClick={() => setTab('adoptions')}
             className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'adoptions' ? 'bg-emerald-700 text-white' : 'text-stone-300 hover:bg-stone-800'
+              tab === 'adoptions' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
             }`}
           >
             <span>Adoption Queue</span>
@@ -563,7 +563,7 @@ export default function AdminConsolePage() {
             type="button"
             onClick={() => setTab('animals')}
             className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'animals' ? 'bg-emerald-700 text-white' : 'text-stone-300 hover:bg-stone-800'
+              tab === 'animals' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
             }`}
           >
             <span>Shelter Animals</span>
@@ -575,14 +575,14 @@ export default function AdminConsolePage() {
           <button
             type="button"
             onClick={toggleSound}
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-stone-800 hover:bg-stone-700 text-stone-200 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-violet-950 hover:bg-violet-900 text-violet-100 rounded-lg transition-colors cursor-pointer"
           >
-            {soundOn ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4" />}
+            {soundOn ? <Volume2 className="w-4 h-4 text-amber-300" /> : <VolumeX className="w-4 h-4" />}
             {soundOn ? 'Alert Chime On' : 'Enable Alert Chime'}
           </button>
           <Link
             href="/"
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-stone-300 hover:text-white border border-stone-700 rounded-lg transition-colors"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-violet-200 hover:text-white border border-violet-800 rounded-lg transition-colors"
           >
             View Public Site
           </Link>
@@ -592,7 +592,7 @@ export default function AdminConsolePage() {
               setBearerToken('');
               await signOut(auth);
             }}
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-stone-300 hover:text-red-300 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-violet-200 hover:text-red-300 rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
@@ -719,7 +719,7 @@ export default function AdminConsolePage() {
                               href={googleMapsLink(r)}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline ml-2"
+                              className="inline-flex items-center gap-1 text-violet-800 hover:underline ml-2"
                             >
                               Open Map <ExternalLink className="w-3 h-3" />
                             </a>
@@ -738,7 +738,7 @@ export default function AdminConsolePage() {
                             <button
                               type="button"
                               onClick={() => handleReportStatus(r, nextAct.next)}
-                              className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                              className="px-3.5 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                             >
                               {nextAct.label}
                             </button>
@@ -764,8 +764,8 @@ export default function AdminConsolePage() {
                   onClick={() => setAdoptionFilter(st)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer ${
                     adoptionFilter === st
-                      ? 'bg-stone-900 text-white'
-                      : 'bg-white border border-stone-200 text-stone-600 hover:bg-stone-100'
+                      ? 'bg-[#22133B] text-white'
+                      : 'bg-white border border-stone-200 text-stone-600 hover:bg-violet-50'
                   }`}
                 >
                   {st}
@@ -786,7 +786,7 @@ export default function AdminConsolePage() {
                         <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
                           <span className="font-mono font-semibold text-stone-900">{req.code}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-emerald-800">Adopt {req.animalName}</span>
+                          <span className="font-semibold text-violet-800">Adopt {req.animalName}</span>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">{formatTimestamp(req.createdAt)}</span>
                         </div>
@@ -812,7 +812,7 @@ export default function AdminConsolePage() {
                             <button
                               type="button"
                               onClick={() => handleAdoptionStatus(req, 'approved')}
-                              className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium rounded-lg cursor-pointer"
+                              className="px-3.5 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-medium rounded-lg cursor-pointer"
                             >
                               Approve
                             </button>
@@ -838,10 +838,10 @@ export default function AdminConsolePage() {
         {tab === 'animals' && (
           <div className="mt-6 space-y-6">
             {animals.length === 0 && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-violet-50 border border-violet-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-sm font-bold text-emerald-950">Quick Start Pet Profiles</h3>
-                  <p className="text-xs text-emerald-800 mt-0.5">
+                  <h3 className="text-sm font-bold text-violet-950">Quick Start Pet Profiles</h3>
+                  <p className="text-xs text-violet-900 mt-0.5">
                     No pets are listed yet. Load our three sample rescue profiles (Biscuit, Mingming, and Mango) in one click to get started.
                   </p>
                 </div>
@@ -849,7 +849,7 @@ export default function AdminConsolePage() {
                   type="button"
                   disabled={savingAnimal}
                   onClick={handleSeedStarterAnimals}
-                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Load 3 Sample Pets
                 </button>
@@ -870,7 +870,7 @@ export default function AdminConsolePage() {
                     value={animalName}
                     onChange={(e) => setAnimalName(e.target.value)}
                     placeholder="e.g. Bantay"
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                   />
                 </div>
                 <div>
@@ -881,7 +881,7 @@ export default function AdminConsolePage() {
                     value={animalSpecies}
                     onChange={(e) => setAnimalSpecies(e.target.value)}
                     placeholder="Dog, Cat..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                   />
                 </div>
                 <div>
@@ -893,7 +893,7 @@ export default function AdminConsolePage() {
                       required
                       value={animalAgeNum}
                       onChange={(e) => setAnimalAgeNum(e.target.value)}
-                      className="w-20 px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="w-20 px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                     />
                     <select
                       value={animalAgeUnit}
@@ -926,7 +926,7 @@ export default function AdminConsolePage() {
                     value={animalDesc}
                     onChange={(e) => setAnimalDesc(e.target.value)}
                     placeholder="Temperament, rescue story, and how they get along with kids or other pets..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                   />
                 </div>
                 <div className="space-y-3">
@@ -937,7 +937,7 @@ export default function AdminConsolePage() {
                       value={medicalNotes}
                       onChange={(e) => setMedicalNotes(e.target.value)}
                       placeholder="e.g. 5-in-1 & rabies current, dewormed"
-                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                     />
                   </div>
                   <div className="flex flex-wrap gap-4 pt-1 text-xs text-stone-700">
@@ -946,7 +946,7 @@ export default function AdminConsolePage() {
                         type="checkbox"
                         checked={vaccinated}
                         onChange={(e) => setVaccinated(e.target.checked)}
-                        className="rounded border-stone-300 text-emerald-700"
+                        className="rounded border-stone-300 text-violet-800"
                       />
                       Vaccinated
                     </label>
@@ -955,7 +955,7 @@ export default function AdminConsolePage() {
                         type="checkbox"
                         checked={rabiesVaccinated}
                         onChange={(e) => setRabiesVaccinated(e.target.checked)}
-                        className="rounded border-stone-300 text-emerald-700"
+                        className="rounded border-stone-300 text-violet-800"
                       />
                       Anti-Rabies
                     </label>
@@ -964,7 +964,7 @@ export default function AdminConsolePage() {
                         type="checkbox"
                         checked={spayedNeutered}
                         onChange={(e) => setSpayedNeutered(e.target.checked)}
-                        className="rounded border-stone-300 text-emerald-700"
+                        className="rounded border-stone-300 text-violet-800"
                       />
                       Spayed/Neutered
                     </label>
@@ -989,7 +989,7 @@ export default function AdminConsolePage() {
                     value={animalPhotoUrl}
                     onChange={(e) => setAnimalPhotoUrl(e.target.value)}
                     placeholder="https://... or /images/..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
                   />
                 </div>
               </div>
@@ -997,7 +997,7 @@ export default function AdminConsolePage() {
               <button
                 type="submit"
                 disabled={savingAnimal}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-violet-800 hover:bg-violet-900 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 {savingAnimal ? 'Publishing...' : 'Publish Pet Profile'}

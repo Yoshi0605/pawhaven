@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, MapPin, Search } from 'lucide-react';
+import { useLanguage } from './LanguageProvider';
 
 const GMAP_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '';
 const DEFAULT_CENTER = { lat: 14.5995, lng: 120.9842 };
@@ -45,6 +46,7 @@ declare global {
 }
 
 export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) => void }) {
+  const { lang } = useLanguage();
   const el = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<InstanceType<NonNullable<NonNullable<Window['google']>['maps']>['Map']> | null>(null);
   const pinRef = useRef<InstanceType<NonNullable<NonNullable<Window['google']>['maps']>['Marker']> | null>(null);
@@ -85,7 +87,15 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
     }
 
     const resolvedAddress = knownAddress || (await reverseLookup(lat, lng));
-    setNote(resolvedAddress ? 'Location pinned.' : 'Coordinates captured. Confirm or refine the address below.');
+    setNote(
+      resolvedAddress
+        ? lang === 'fil'
+          ? 'Naka-pin na ang lokasyon.'
+          : 'Location pinned.'
+        : lang === 'fil'
+          ? 'Nakuha ang GPS. Pakikumpirma ang street o landmark sa ibaba.'
+          : 'GPS captured. Confirm or refine the address below.',
+    );
     onPick({ lat, lng, address: resolvedAddress || undefined });
   };
 
@@ -143,15 +153,20 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
 
   const handleUseLocation = () => {
     if (!navigator.geolocation) {
-      setNote('Geolocation is not supported on this device.');
+      setNote(lang === 'fil' ? 'Hindi suportado ang GPS sa device na ito.' : 'Geolocation is not supported on this device.');
       return;
     }
-    setNote('Getting your GPS coordinates...');
+    setNote(lang === 'fil' ? 'Kinukuha ang iyong GPS...' : 'Getting your GPS coordinates...');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         placePin(pos.coords.latitude, pos.coords.longitude, 17);
       },
-      () => setNote('Location permission denied. Enter the street or landmark below.'),
+      () =>
+        setNote(
+          lang === 'fil'
+            ? 'Hindi pinayagan ang GPS. Pakilagay ang street o landmark sa ibaba.'
+            : 'Location permission denied. Enter the street or landmark below.',
+        ),
       { enableHighAccuracy: true, timeout: 10000 },
     );
   };
@@ -159,13 +174,17 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
   const handleSearch = () => {
     if (!queryText.trim()) return;
     if (!GMAP_KEY || !window.google?.maps) {
-      setNote('Map search requires a Google Maps API key. Type the exact address below or use GPS.');
+      setNote(
+        lang === 'fil'
+          ? 'Ilagay ang eksaktong address o gamitin ang GPS button.'
+          : 'Type the exact address below or tap Use Current GPS.',
+      );
       return;
     }
     const geocoder = new window.google.maps.Geocoder();
     geocoder.geocode({ address: `${queryText}, Philippines` }, (res, status) => {
       if (status !== 'OK' || !res?.length) {
-        setNote('No matching location found. Try a nearby landmark.');
+        setNote(lang === 'fil' ? 'Walang nahanap na lugar. Subukan ang kalapit na landmark.' : 'No matching location found. Try a nearby landmark.');
         return;
       }
       setResults(
@@ -185,7 +204,7 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
         {GMAP_KEY && (
           <div className="flex flex-1 min-w-[200px] gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-stone-600 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={queryText}
@@ -196,32 +215,32 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
                     handleSearch();
                   }
                 }}
-                placeholder="Search street or barangay"
+                placeholder={lang === 'fil' ? 'Hanapin ang street o barangay' : 'Search street or barangay'}
                 aria-label="Search street or barangay"
-                className="w-full pl-9 pr-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-400 rounded-lg bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-700"
               />
             </div>
             <button
               type="button"
               onClick={handleSearch}
-              className="px-3.5 py-2 text-sm font-medium bg-stone-900 hover:bg-stone-800 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3.5 py-2 text-sm font-semibold bg-[#22133B] hover:bg-[#311C54] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Find
+              {lang === 'fil' ? 'Hanapin' : 'Find'}
             </button>
           </div>
         )}
         <button
           type="button"
           onClick={handleUseLocation}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-violet-50 hover:bg-violet-100 text-violet-950 border border-violet-700 rounded-lg transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <LocateFixed className="w-4 h-4 text-emerald-700" />
-          Use Current GPS
+          <LocateFixed className="w-4 h-4 text-violet-800" />
+          {lang === 'fil' ? 'Gamitin ang Kasalukuyang GPS' : 'Use Current GPS'}
         </button>
       </div>
 
       {results.length > 0 && (
-        <div className="border border-stone-200 rounded-lg divide-y divide-stone-200 bg-white overflow-hidden">
+        <div className="border border-violet-200 rounded-lg divide-y divide-violet-100 bg-white overflow-hidden animate-fade-up">
           {results.map((r) => (
             <button
               key={r.place_id}
@@ -231,9 +250,9 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
                 setQueryText('');
                 placePin(r.lat, r.lng, 17, r.display_name);
               }}
-              className="w-full text-left px-3 py-2 text-xs text-stone-700 hover:bg-stone-50 flex items-center gap-2"
+              className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-violet-50 flex items-center gap-2 transition-colors cursor-pointer"
             >
-              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <MapPin className="w-3.5 h-3.5 text-violet-800 shrink-0" />
               <span className="truncate">{r.display_name}</span>
             </button>
           ))}
@@ -241,10 +260,10 @@ export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) =>
       )}
 
       {GMAP_KEY ? (
-        <div ref={el} className="w-full h-56 rounded-lg border border-stone-200 bg-stone-100" />
+        <div ref={el} className="w-full h-56 rounded-lg border border-violet-200 bg-violet-100" />
       ) : null}
 
-      {note && <p className="text-xs text-stone-500">{note}</p>}
+      {note && <p className="text-xs font-medium text-zinc-700">{note}</p>}
     </div>
   );
 }

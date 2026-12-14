@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { LogOut, UserCheck, X } from 'lucide-react';
 import { useAccount } from './AccountProvider';
+import { useLanguage } from './LanguageProvider';
 
 export default function AccountModal() {
   const {
@@ -15,6 +16,7 @@ export default function AccountModal() {
     switchDemoProfile,
     signOutAccount,
   } = useAccount();
+  const { lang } = useLanguage();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -38,7 +40,13 @@ export default function AccountModal() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fil'
+            ? 'Nakansela o nabigo ang Google sign-in.'
+            : 'Google sign-in was cancelled or failed.',
+      );
     } finally {
       setBusy(false);
     }
@@ -53,7 +61,13 @@ export default function AccountModal() {
       setName('');
       setEmail('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create test profile.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : lang === 'fil'
+            ? 'Hindi nagawa ang guest profile.'
+            : 'Could not create test profile.',
+      );
     } finally {
       setBusy(false);
     }
@@ -61,7 +75,7 @@ export default function AccountModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) setAccountModalOpen(false);
       }}
@@ -70,37 +84,41 @@ export default function AccountModal() {
         role="dialog"
         aria-modal="true"
         aria-label="Account and Profile"
-        className="animate-sheet-in w-full max-w-md bg-white border border-stone-200 rounded-2xl shadow-xl p-6 relative"
+        className="animate-sheet-in w-full max-w-md bg-white border border-stone-300 rounded-2xl shadow-2xl p-6 relative"
       >
         <button
           type="button"
           onClick={() => setAccountModalOpen(false)}
           aria-label="Close account modal"
-          className="absolute top-4 right-4 p-2 text-stone-400 hover:text-stone-700 rounded-lg transition-colors"
+          className="absolute top-4 right-4 p-2 text-stone-600 hover:text-stone-900 rounded-lg transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <h2 className="text-xl font-bold text-stone-900">Your Pawhaven Account</h2>
-        <p className="text-sm text-stone-600 mt-1">
-          Keep your rescue reports and adoption applications private to your profile and updated in real time.
+        <h2 className="text-xl font-bold text-stone-900">
+          {lang === 'fil' ? 'Iyong Pawhaven Account' : 'Your Pawhaven Account'}
+        </h2>
+        <p className="text-sm text-stone-700 mt-1">
+          {lang === 'fil'
+            ? 'Panatilihing pribado ang iyong mga ulat at makatanggap ng live na update kapag sinuri ito ng staff.'
+            : 'Keep your stray reports private to your profile and receive live updates as staff review them.'}
         </p>
 
         {activeAccount && (
-          <div className="mt-5 p-4 bg-stone-50 border border-stone-200 rounded-lg flex items-center justify-between gap-4">
+          <div className="mt-5 p-4 bg-stone-100 border border-stone-300 rounded-lg flex items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-stone-900 truncate">{activeAccount.name}</div>
-              <div className="text-xs text-stone-500 truncate">
+              <div className="text-sm font-bold text-stone-900 truncate">{activeAccount.name}</div>
+              <div className="text-xs text-stone-700 truncate">
                 {activeAccount.email} · {activeAccount.type === 'google' ? 'Google Synced' : 'Guest Profile'}
               </div>
             </div>
             <button
               type="button"
               onClick={signOutAccount}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 hover:text-red-700 bg-white border border-stone-200 rounded-md transition-colors shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-800 hover:text-red-700 bg-white border border-stone-300 rounded-md transition-colors shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              {lang === 'fil' ? 'Mag-sign Out' : 'Sign Out'}
             </button>
           </div>
         )}
@@ -110,33 +128,37 @@ export default function AccountModal() {
             type="button"
             disabled={busy}
             onClick={handleGoogle}
-            className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+            className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 bg-[#22133B] hover:bg-[#311C54] text-white text-sm font-semibold rounded-lg transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
           >
             <UserCheck className="w-4 h-4" />
-            Continue with Google
+            {lang === 'fil' ? 'Magpatuloy gamit ang Google' : 'Continue with Google'}
           </button>
 
           <div className="relative flex py-1 items-center">
-            <div className="grow border-t border-stone-200" />
-            <span className="shrink mx-3 text-xs text-stone-400">or use any test or guest email</span>
-            <div className="grow border-t border-stone-200" />
+            <div className="grow border-t border-zinc-300" />
+            <span className="shrink mx-3 text-xs font-medium text-zinc-700">
+              {lang === 'fil' ? 'o gumamit ng kahit anong test email' : 'or use any test or guest email'}
+            </span>
+            <div className="grow border-t border-zinc-300" />
           </div>
 
           <form onSubmit={handleDemoSubmit} className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">Full Name</label>
+              <label className="block text-xs font-semibold text-zinc-800 mb-1">
+                {lang === 'fil' ? 'Buong Pangalan' : 'Full Name'}
+              </label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Alex Rivera"
                 required
-                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-400 rounded-lg text-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-700 focus:border-violet-700"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">
-                Guest or Test Email
+              <label className="block text-xs font-semibold text-zinc-800 mb-1">
+                {lang === 'fil' ? 'Guest o Test Email' : 'Guest or Test Email'}
               </label>
               <input
                 type="email"
@@ -144,31 +166,33 @@ export default function AccountModal() {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="e.g. alex.test@gmail.com"
                 required
-                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm border border-zinc-400 rounded-lg text-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-700 focus:border-violet-700"
               />
             </div>
             <button
               type="submit"
               disabled={busy}
-              className="w-full px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full px-4 py-2.5 bg-violet-800 hover:bg-violet-900 text-white text-sm font-semibold rounded-lg transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] disabled:opacity-60 cursor-pointer"
             >
-              Use Guest Profile
+              {lang === 'fil' ? 'Gamitin ang Guest Profile' : 'Use Guest Profile'}
             </button>
           </form>
 
           {demoProfiles.length > 0 && (
-            <div className="pt-2 border-t border-stone-100">
-              <div className="text-xs font-medium text-stone-500 mb-2">Switch saved profiles</div>
+            <div className="pt-2 border-t border-zinc-200">
+              <div className="text-xs font-semibold text-zinc-700 mb-2">
+                {lang === 'fil' ? 'Lumipat ng naka-save na profile' : 'Switch saved profiles'}
+              </div>
               <div className="flex flex-wrap gap-2">
                 {demoProfiles.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => switchDemoProfile(p.id)}
-                    className={`px-3 py-1.5 text-xs rounded-md border transition-colors ${
+                    className={`px-3 py-1.5 text-xs rounded-md border transition-colors cursor-pointer ${
                       activeAccount?.id === p.id
-                        ? 'bg-emerald-50 border-emerald-700 text-emerald-800 font-medium'
-                        : 'bg-white border-stone-200 text-stone-600 hover:border-stone-300'
+                        ? 'bg-violet-50 border-violet-700 text-violet-950 font-semibold'
+                        : 'bg-white border-zinc-300 text-zinc-800 hover:border-zinc-500'
                     }`}
                   >
                     {p.name}
@@ -178,7 +202,7 @@ export default function AccountModal() {
             </div>
           )}
 
-          {error && <p className="text-xs text-red-600 font-medium">{error}</p>}
+          {error && <p className="text-xs text-red-700 font-semibold">{error}</p>}
         </div>
       </div>
     </div>

@@ -1,8 +1,18 @@
+const rawHotline = (process.env.NEXT_PUBLIC_HOTLINE || '').trim();
+const hotlineDigits = rawHotline.replace(/\D/g, '');
+const rawEmail = (process.env.NEXT_PUBLIC_EMAIL || '').trim();
+const rawAddress = (process.env.NEXT_PUBLIC_ADDRESS || '').trim();
+
+const PLACEHOLDER_HOTLINE_DIGITS = new Set(['02123456', '09170000000', '09000000000']);
+const PLACEHOLDER_EMAILS = new Set(['pawhaven@gmail.com', 'hello@pawhaven.ph']);
+const PLACEHOLDER_ADDRESSES = new Set(['Taguig City', 'Metro Manila Rescue Hub']);
+
 export const SITE = {
   name: 'Pawhaven',
-  hotline: process.env.NEXT_PUBLIC_HOTLINE || '+63 917 000 0000',
-  email: process.env.NEXT_PUBLIC_EMAIL || 'care@pawhaven.org',
-  address: process.env.NEXT_PUBLIC_ADDRESS || 'Sta. Mesa Community Sanctuary, Manila',
+  hotline: !hotlineDigits || PLACEHOLDER_HOTLINE_DIGITS.has(hotlineDigits) ? '' : rawHotline,
+  email: !rawEmail || PLACEHOLDER_EMAILS.has(rawEmail.toLowerCase()) ? 'jhonrouvickatienza@gmail.com' : rawEmail,
+  facebookUrl: (process.env.NEXT_PUBLIC_FACEBOOK_URL || '').trim(),
+  address: !rawAddress || PLACEHOLDER_ADDRESSES.has(rawAddress) ? 'Sta. Mesa, Manila (Pilot Area)' : rawAddress,
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

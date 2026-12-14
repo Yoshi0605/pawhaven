@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import ErrorBoundary from '@/components/ErrorBoundary';
+import { LanguageProvider } from '@/components/LanguageProvider';
 import { AccountProvider } from '@/components/AccountProvider';
 import Header from '@/components/Header';
 import AccountModal from '@/components/AccountModal';
@@ -25,9 +26,9 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Pawhaven: Stray Animal Rescue & Permanent Adoption',
+  title: 'Pawhaven: Sta. Mesa Stray Animal Reporting',
   description:
-    'Report stray animals in need, receive live status updates, and apply to give rescued pets a loving, permanent home.',
+    'Report stray animals in distress around Sta. Mesa, Manila and receive live status updates as staff review your report.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -37,13 +38,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${jakarta.variable} ${dmSans.variable} ${jetbrains.variable}`}
     >
-      <body suppressHydrationWarning className="min-h-screen bg-stone-50 text-stone-900 antialiased">
+      <body suppressHydrationWarning className="min-h-screen bg-[#f6f3fa] text-zinc-900 antialiased">
         <ErrorBoundary>
-          <AccountProvider>
-            <Header />
-            {children}
-            <AccountModal />
-          </AccountProvider>
+          <LanguageProvider>
+            <AccountProvider>
+              <Header />
+              {children}
+              <AccountModal />
+            </AccountProvider>
+          </LanguageProvider>
         </ErrorBoundary>
       </body>
     </html>
