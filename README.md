@@ -1,19 +1,18 @@
-# Pawhaven (placeholder name)
-Animal rescue prototype: reports with an interactive map, adoptions, donations, feedback and an admin console.
+# Pawhaven: Animal Rescue & Adoption Platform
 
-## Run locally
-1. Start MySQL (XAMPP or Workbench). Create an empty database named `pawhaven` (or import `schema.sql` for sample animals).
-2. `cp .env.example .env` and edit it. Tables and columns are created or updated automatically on first start.
-3. `npm install && npm run dev` then open http://localhost:3000. Admin: /admin
+Community stray animal reporting, live status notifications, and permanent adoption management powered by Next.js, Tailwind CSS, and Firebase Firestore.
+
+## Features
+- **Public Stray Reporting**: Submit incident details, urgency level, injury status, photo, and location pin with a tracking code (`RP-XXXXXX`).
+- **Live Adoption Catalog**: Real-time Firestore catalog of rescued pets with vaccination, anti-rabies, and spay or neuter records, plus a 4-step adoption application (`AD-XXXXXX`).
+- **Account Profiles & Notification Bell**: Sign in with a Google account (synced across sessions) or create a guest profile to isolate your submissions and receive real-time status notifications in the header bell.
+- **Staff Admin Console (`/admin`)**: Password-protected and Google-verified admin workspace with live dispatch queue, adoption screening, shelter animals and medical care management, and one-click CSV export.
 
 ## Deploy on Vercel
-1. Create a hosted MySQL (TiDB Cloud, Aiven or PlanetScale-compatible). Create the database.
-2. Push to GitHub, import the repo in Vercel.
-3. Add every variable from `.env.example` in Vercel > Settings > Environment Variables. Set `DB_SSL=true`, a long `ADMIN_PASSWORD` and `SESSION_SECRET`, and your Cloudflare Turnstile keys.
-4. Redeploy after changing variables.
-
-## Notes
-- Security check (Turnstile) appears once when a visitor opens the site. Without keys the always-pass test keys are used.
-- Photos and receipts are stored in MySQL. Move to Cloudinary or Vercel Blob before heavy traffic.
-- Address lookup uses OpenStreetMap Nominatim, fine for a prototype. Use Google or Mapbox geocoding at scale.
-- Donations are confirmed manually in admin. Add PayMongo or Xendit for automatic confirmation.
+1. Push this repository to GitHub and import it into Vercel.
+2. Add the environment variables from `.env.example` in **Vercel -> Project Settings -> Environment Variables**:
+   - `ADMIN_PASSWORD`: Strong staff console password.
+   - `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`: Optional Google Maps JS API key for interactive map pinning (falls back cleanly to address/landmark + GPS input if omitted).
+   - `NEXT_PUBLIC_HOTLINE`, `NEXT_PUBLIC_EMAIL`, `NEXT_PUBLIC_ADDRESS`: Shelter contact details.
+3. Ensure your Vercel production domain is added to **Firebase Console -> Authentication -> Settings -> Authorized domains**.
+4. Deploy. HTTPS and `Strict-Transport-Security` headers are configured automatically in `next.config.js`.

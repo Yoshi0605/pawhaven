@@ -1,0 +1,298 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Primitive Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'jhonrouvickatienza@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string && code.size() >= 9 && code.size() <= 16 && code.matches('^(RP|AD)-[A-Z0-9]{6}$');
+    }
+
+    function isValidDemoId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 128 && id.matches('^demo_[a-zA-Z0-9_\\-\\.]{1,120}$');
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isOptionalNumber(val) {
+      return val == null || val is number;
+    }
+
+    // Entity Validators (Pillar 2: Validation Blueprints)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'role', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && (!('photoURL' in data) || isOptionalString(data.photoURL, 500))
+        && data.role == 'member'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnimal(data) {
+      return data.keys().hasAll(['name', 'species', 'age', 'sex', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'species', 'age', 'sex', 'description', 'photo', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'medicalNotes', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.species is string && data.species.size() >= 1 && data.species.size() <= 40
+        && data.age is string && data.age.size() >= 1 && data.age.size() <= 40
+        && data.sex in ['Male', 'Female']
+        && (!('description' in data) || isOptionalString(data.description, 1000))
+        && (!('photo' in data) || isOptionalString(data.photo, 400000))
+        && data.status in ['available', 'pending', 'adopted']
+        && data.vaccinated is bool
+        && data.rabiesVaccinated is bool
+        && data.spayedNeutered is bool
+        && (!('medicalNotes' in data) || isOptionalString(data.medicalNotes, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['code', 'accountId', 'accountType', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'stillThere', 'description', 'address', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'accountId', 'accountType', 'accountName', 'accountEmail', 'reporterName', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'stillThere', 'description', 'address', 'lat', 'lng', 'photo', 'status', 'createdAt', 'updatedAt'])
+        && isValidTrackingCode(data.code)
+        && data.accountId is string && data.accountId.size() >= 3 && data.accountId.size() <= 128
+        && data.accountType in ['google', 'demo']
+        && (!('accountName' in data) || isOptionalString(data.accountName, 80))
+        && (!('accountEmail' in data) || isOptionalString(data.accountEmail, 120))
+        && (!('reporterName' in data) || isOptionalString(data.reporterName, 80))
+        && data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120
+        && data.species is string && data.species.size() >= 1 && data.species.size() <= 30
+        && data.animalCount is int && data.animalCount >= 1 && data.animalCount <= 99
+        && data.urgency in ['Emergency', 'Needs help soon', 'Not urgent']
+        && data.injured in ['Yes', 'No', 'Not sure']
+        && data.stillThere in ['Yes', 'No', 'Not sure']
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.address is string && data.address.size() >= 3 && data.address.size() <= 400
+        && (!('lat' in data) || isOptionalNumber(data.lat))
+        && (!('lng' in data) || isOptionalNumber(data.lng))
+        && (!('photo' in data) || isOptionalString(data.photo, 400000))
+        && data.status in ['new', 'dispatched', 'rescued', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdoptionRequest(data) {
+      return data.keys().hasAll(['code', 'animalId', 'animalName', 'accountId', 'accountType', 'applicantName', 'contact', 'age', 'city', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedPrivacy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'animalId', 'animalName', 'accountId', 'accountType', 'accountEmail', 'applicantName', 'contact', 'age', 'city', 'occupation', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'otherPets', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedPrivacy', 'status', 'createdAt', 'updatedAt'])
+        && isValidTrackingCode(data.code)
+        && isValidId(data.animalId)
+        && data.animalName is string && data.animalName.size() >= 1 && data.animalName.size() <= 80
+        && data.accountId is string && data.accountId.size() >= 3 && data.accountId.size() <= 128
+        && data.accountType in ['google', 'demo']
+        && (!('accountEmail' in data) || isOptionalString(data.accountEmail, 120))
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 80
+        && data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120
+        && data.age is int && data.age >= 18 && data.age <= 120
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 120
+        && (!('occupation' in data) || isOptionalString(data.occupation, 80))
+        && data.housing in ['House', 'Apartment', 'Condo', 'Other']
+        && data.ownsOrRents in ['Own', 'Rent']
+        && data.householdSize is int && data.householdSize >= 1 && data.householdSize <= 50
+        && data.hasYard in ['Yes', 'No']
+        && (!('otherPets' in data) || isOptionalString(data.otherPets, 200))
+        && data.experience is string && data.experience.size() >= 1 && data.experience.size() <= 60
+        && data.hoursAlone is string && data.hoursAlone.size() >= 1 && data.hoursAlone.size() <= 60
+        && data.visitTime in ['Anytime', 'Weekdays', 'Weekends']
+        && data.reason is string && data.reason.size() >= 10 && data.reason.size() <= 2000
+        && data.agreedHomeVisit == true
+        && data.agreedLifetimeCare == true
+        && data.agreedPrivacy == true
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingEntry(data, code) {
+      return data.keys().hasAll(['code', 'kind', 'label', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'kind', 'label', 'status', 'createdAt', 'updatedAt'])
+        && data.code == code
+        && isValidTrackingCode(data.code)
+        && data.kind in ['report', 'adoption']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.status in ['new', 'dispatched', 'rescued', 'closed', 'pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicStats(data) {
+      return data.keys().hasAll(['rescuedCount', 'adoptedCount', 'availableCount', 'updatedAt'])
+        && data.keys().hasOnly(['rescuedCount', 'adoptedCount', 'availableCount', 'updatedAt'])
+        && data.rescuedCount is int && data.rescuedCount >= 0
+        && data.adoptedCount is int && data.adoptedCount >= 0
+        && data.availableCount is int && data.availableCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection check document
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Admin registry (read-only by owner)
+    match /admins/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    // User Profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || isOwner(userId));
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Animals Catalog (Public read, Admin write, Live-synced)
+    match /animals/{animalId} {
+      allow get: if isValidId(animalId);
+      allow list: if true;
+      allow create: if isValidId(animalId)
+        && isAdmin()
+        && isValidAnimal(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(animalId)
+        && isAdmin()
+        && isValidAnimal(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'species', 'age', 'sex', 'description', 'photo', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'medicalNotes', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(animalId) && isAdmin();
+    }
+
+    // Stray Animal Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isVerifiedUser() && existing().accountId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isValidReport(incoming())
+        && reportId == incoming().code
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedUser() && incoming().accountType == 'google' && incoming().accountId == request.auth.uid) ||
+          (!isSignedIn() && incoming().accountType == 'demo' && isValidDemoId(incoming().accountId))
+        );
+      allow update: if isValidId(reportId)
+        && isValidReport(incoming())
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().accountId == existing().accountId
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Adoption Requests
+    match /adoption_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().accountId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isValidAdoptionRequest(incoming())
+        && requestId == incoming().code
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/animals/$(incoming().animalId))
+        && (
+          (isVerifiedUser() && incoming().accountType == 'google' && incoming().accountId == request.auth.uid) ||
+          (!isSignedIn() && incoming().accountType == 'demo' && isValidDemoId(incoming().accountId))
+        );
+      allow update: if isValidId(requestId)
+        && isValidAdoptionRequest(incoming())
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().accountId == existing().accountId
+        && incoming().animalId == existing().animalId
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Zero-PII Tracking Status Projection
+    match /tracking/{code} {
+      allow get: if isValidTrackingCode(code);
+      allow list: if false;
+      allow create: if isValidTrackingCode(code)
+        && isValidTrackingEntry(incoming(), code)
+        && (
+          (incoming().kind == 'report' && incoming().status == 'new' && existsAfter(/databases/$(database)/documents/reports/$(code))) ||
+          (incoming().kind == 'adoption' && incoming().status == 'pending' && existsAfter(/databases/$(database)/documents/adoption_requests/$(code)))
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidTrackingCode(code)
+        && isValidTrackingEntry(incoming(), code)
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().code == existing().code
+        && incoming().kind == existing().kind
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidTrackingCode(code) && isAdmin();
+    }
+
+    // Public Impact Stats
+    match /stats/public {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidPublicStats(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}
