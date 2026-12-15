@@ -10,40 +10,33 @@ import {
 import {
   doc,
   getDoc,
+  onSnapshot,
   serverTimestamp,
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider } from '@/lib/firebase';
-import { ActiveAccount } from '@/lib/types';
-import { makeDemoAccountId, validEmail } from '@/lib/utils';
+import { auth, db, googleProvider, isBootstrappedSuperAdminEmail } from '@/lib/firebase';
+import { ActiveAccount, OpsRole, StaffRoleRecord } from '@/lib/types';
+import { makeEmergencyGuestId } from '@/lib/utils';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
-
-interface DemoProfile {
-  id: string;
-  name: string;
-  email: string;
-}
 
 interface AccountContextValue {
   authReady: boolean;
   googleUser: User | null;
+  opsRole: OpsRole | null;
   activeAccount: ActiveAccount | null;
-  demoProfiles: DemoProfile[];
+  emergencyGuestId: string;
   trackedCodes: string[];
   accountModalOpen: boolean;
   setAccountModalOpen: (open: boolean) => void;
   signInWithGoogle: () => Promise<void>;
-  signInWithDemo: (name: string, email: string) => Promise<void>;
-  switchDemoProfile: (id: string) => Promise<void>;
   signOutAccount: () => Promise<void>;
   addTrackedCode: (code: string) => void;
 }
 
 const AccountContext = createContext<AccountContextValue | null>(null);
 
-const DEMO_LIST_KEY = 'ph_demo_profiles_v2';
-const ACTIVE_DEMO_KEY = 'ph_active_demo_v2';
+const GUEST_ID_KEY = 'ph_emergency_guest_id_v1';
 
 function readJson<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -58,8 +51,8 @@ function readJson<T>(key: string, fallback: T): T {
 export function AccountProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [demoProfiles, setDemoProfiles] = useState<DemoProfile[]>([]);
-  const [activeDemoId, setActiveDemoId] = useState<string>('');
+  const [staffRoleDoc, setStaffRoleDoc] = useState<StaffRoleRecord | null>(null);
+  const [emergencyGuestId, setEmergencyGuestId] = useState<string>('');
   const [trackedCodes, setTrackedCodes] = useState<string[]>([]);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
@@ -95,14 +88,20 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    setDemoProfiles(readJson<DemoProfile[]>(DEMO_LIST_KEY, []));
-    setActiveDemoId(localStorage.getItem(ACTIVE_DEMO_KEY) || '');
+    try {
+      let existingGuest = localStorage.getItem(GUEST_ID_KEY) || '';
+      if (!/^guest_[a-zA-Z0-9_.-]{1,120}$/.test(existingGuest)) {
+        existingGuest = makeEmergencyGuestId('reporter');
+        localStorage.setItem(GUEST_ID_KEY, existingGuest);
+      }
+      setEmergencyGuestId(existingGuest);
+    } catch {
+      setEmergencyGuestId(makeEmergencyGuestId('reporter'));
+    }
 
     const unsub = onAuthStateChanged(auth, async (user) => {
       setGoogleUser(user);
-      if (user) {
-        localStorage.removeItem(ACTIVE_DEMO_KEY);
-        setActiveDemoId('');
+      if (user && user.emailVerified) {
         try {
           await syncGoogleProfile(user);
         } catch {
@@ -115,6 +114,41 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, []);
 
+  // Listen to staff_roles/{uid} in real time for verified Google users
+  useEffect(() => {
+    if (!googleUser || !googleUser.emailVerified) {
+      setStaffRoleDoc(null);
+      return;
+    }
+
+    const roleRef = doc(db, 'staff_roles', googleUser.uid);
+    const unsub = onSnapshot(
+      roleRef,
+      (snap) => {
+        if (snap.exists()) {
+          setStaffRoleDoc(snap.data() as StaffRoleRecord);
+        } else {
+          setStaffRoleDoc(null);
+        }
+      },
+      () => {
+        setStaffRoleDoc(null);
+      },
+    );
+    return () => unsub();
+  }, [googleUser?.uid, googleUser?.emailVerified]);
+
+  const opsRole = useMemo<OpsRole | null>(() => {
+    if (!googleUser || !googleUser.emailVerified) return null;
+    if (isBootstrappedSuperAdminEmail(googleUser.email)) {
+      return 'super_admin';
+    }
+    if (staffRoleDoc?.active) {
+      return staffRoleDoc.role;
+    }
+    return null;
+  }, [googleUser, staffRoleDoc]);
+
   const activeAccount = useMemo<ActiveAccount | null>(() => {
     if (googleUser) {
       return {
@@ -123,29 +157,16 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
         name: googleUser.displayName || googleUser.email?.split('@')[0] || 'Member',
         email: googleUser.email || '',
         photoURL: googleUser.photoURL || undefined,
+        opsRole,
       };
     }
-    if (activeDemoId) {
-      const found = demoProfiles.find((p) => p.id === activeDemoId);
-      if (found) {
-        return {
-          id: found.id,
-          type: 'demo',
-          name: found.name,
-          email: found.email,
-        };
-      }
-    }
     return null;
-  }, [googleUser, activeDemoId, demoProfiles]);
+  }, [googleUser, opsRole]);
 
   // Load account-isolated tracked codes whenever activeAccount changes
   useEffect(() => {
-    if (!activeAccount) {
-      setTrackedCodes(readJson<string[]>('ph_tracked_guest', []));
-      return;
-    }
-    setTrackedCodes(readJson<string[]>(`ph_tracked_${activeAccount.id}`, []));
+    const key = activeAccount ? `ph_tracked_${activeAccount.id}` : 'ph_tracked_guest';
+    setTrackedCodes(readJson<string[]>(key, []));
   }, [activeAccount?.id]);
 
   const addTrackedCode = (code: string) => {
@@ -153,7 +174,7 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     if (!/^(RP|AD)-[A-Z0-9]{6}$/.test(clean)) return;
     const storageKey = activeAccount ? `ph_tracked_${activeAccount.id}` : 'ph_tracked_guest';
     setTrackedCodes((prev) => {
-      const next = [clean, ...prev.filter((c) => c !== clean)].slice(0, 20);
+      const next = [clean, ...prev.filter((c) => c !== clean)].slice(0, 25);
       try {
         localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
@@ -168,69 +189,23 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     setAccountModalOpen(false);
   };
 
-  const signInWithDemo = async (name: string, email: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanName = name.trim() || cleanEmail.split('@')[0] || 'Guest User';
-    if (!validEmail(cleanEmail)) {
-      throw new Error('Enter a valid email address for the test profile.');
-    }
-    if (auth.currentUser) {
-      await signOut(auth);
-    }
-    const id = makeDemoAccountId(cleanEmail);
-    const nextProfile: DemoProfile = {
-      id,
-      name: cleanName.slice(0, 80),
-      email: cleanEmail.slice(0, 120),
-    };
-    const nextList = [nextProfile, ...demoProfiles.filter((p) => p.id !== id)].slice(0, 8);
-    setDemoProfiles(nextList);
-    setActiveDemoId(id);
-    try {
-      localStorage.setItem(DEMO_LIST_KEY, JSON.stringify(nextList));
-      localStorage.setItem(ACTIVE_DEMO_KEY, id);
-    } catch {
-      // ignore
-    }
-    setAccountModalOpen(false);
-  };
-
-  const switchDemoProfile = async (id: string) => {
-    if (auth.currentUser) {
-      await signOut(auth);
-    }
-    setActiveDemoId(id);
-    try {
-      localStorage.setItem(ACTIVE_DEMO_KEY, id);
-    } catch {
-      // ignore
-    }
-    setAccountModalOpen(false);
-  };
-
   const signOutAccount = async () => {
     if (auth.currentUser) {
       await signOut(auth);
     }
-    setActiveDemoId('');
-    try {
-      localStorage.removeItem(ACTIVE_DEMO_KEY);
-    } catch {
-      // ignore
-    }
+    setStaffRoleDoc(null);
   };
 
   const value: AccountContextValue = {
     authReady,
     googleUser,
+    opsRole,
     activeAccount,
-    demoProfiles,
+    emergencyGuestId,
     trackedCodes,
     accountModalOpen,
     setAccountModalOpen,
     signInWithGoogle,
-    signInWithDemo,
-    switchDemoProfile,
     signOutAccount,
     addTrackedCode,
   };

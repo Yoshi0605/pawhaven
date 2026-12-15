@@ -15,70 +15,98 @@
       },
       "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
     },
+    "StaffRole": {
+      "title": "StaffRole",
+      "description": "Role-based access control assignment managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["super_admin", "staff", "vet"] },
+        "department": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "assignedBy": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "department", "active", "assignedBy", "createdAt", "updatedAt"]
+    },
     "Animal": {
       "title": "Animal",
-      "description": "Rescued animal available for adoption or shelter care.",
+      "description": "Rescued animal in shelter care, medical rehabilitation, permanent adoption readiness, or lifelong sanctuary residency.",
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "species": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "breedOrType": { "type": "string", "maxLength": 60 },
         "age": { "type": "string", "minLength": 1, "maxLength": 40 },
         "sex": { "type": "string", "enum": ["Male", "Female"] },
-        "description": { "type": "string", "maxLength": 1000 },
+        "careStage": { "type": "string", "enum": ["intake", "rehabilitation", "available", "pending_adoption", "adopted", "sanctuary"] },
+        "intakeDate": { "type": "string", "maxLength": 40 },
+        "rescueCode": { "type": "string", "maxLength": 20 },
+        "description": { "type": "string", "maxLength": 1200 },
         "photo": { "type": "string", "maxLength": 400000 },
-        "status": { "type": "string", "enum": ["available", "pending", "adopted"] },
         "vaccinated": { "type": "boolean" },
         "rabiesVaccinated": { "type": "boolean" },
+        "rabiesDate": { "type": "string", "maxLength": 40 },
+        "dewormed": { "type": "boolean" },
         "spayedNeutered": { "type": "boolean" },
-        "medicalNotes": { "type": "string", "maxLength": 500 },
+        "quarantineStatus": { "type": "string", "enum": ["cleared", "quarantine", "isolation"] },
+        "biteHistory": { "type": "string", "enum": ["none", "observed", "incident_logged"] },
+        "medicalNotes": { "type": "string", "maxLength": 800 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["name", "species", "age", "sex", "status", "vaccinated", "rabiesVaccinated", "spayedNeutered", "createdAt", "updatedAt"]
+      "required": ["name", "species", "age", "sex", "careStage", "vaccinated", "rabiesVaccinated", "dewormed", "spayedNeutered", "quarantineStatus", "biteHistory", "createdAt", "updatedAt"]
     },
     "Report": {
       "title": "Report",
-      "description": "Public stray animal rescue report linked to an authenticated or demo account.",
+      "description": "Public or authenticated stray animal rescue report with Google Maps coordinates and triage metadata.",
       "type": "object",
       "properties": {
         "code": { "type": "string", "pattern": "^RP-[A-Z0-9]{6}$", "maxLength": 16 },
         "accountId": { "type": "string", "minLength": 3, "maxLength": 128 },
-        "accountType": { "type": "string", "enum": ["google", "demo"] },
+        "accountType": { "type": "string", "enum": ["google", "emergency_guest"] },
         "accountName": { "type": "string", "maxLength": 80 },
         "accountEmail": { "type": "string", "maxLength": 120 },
         "reporterName": { "type": "string", "maxLength": 80 },
         "contact": { "type": "string", "minLength": 5, "maxLength": 120 },
         "species": { "type": "string", "minLength": 1, "maxLength": 30 },
         "animalCount": { "type": "integer" },
-        "urgency": { "type": "string", "enum": ["Emergency", "Needs help soon", "Not urgent"] },
+        "urgency": { "type": "string", "enum": ["Emergency", "Urgent", "Standard"] },
         "injured": { "type": "string", "enum": ["Yes", "No", "Not sure"] },
+        "aggressiveOrThreat": { "type": "string", "enum": ["Yes", "No", "Not sure"] },
         "stillThere": { "type": "string", "enum": ["Yes", "No", "Not sure"] },
         "description": { "type": "string", "minLength": 10, "maxLength": 2000 },
         "address": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "barangay": { "type": "string", "maxLength": 120 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
+        "placeId": { "type": "string", "maxLength": 160 },
         "photo": { "type": "string", "maxLength": 400000 },
-        "status": { "type": "string", "enum": ["new", "dispatched", "rescued", "closed"] },
+        "status": { "type": "string", "enum": ["new", "verified", "dispatched", "rescued", "closed"] },
+        "assignedStaffEmail": { "type": "string", "maxLength": 120 },
+        "staffNotes": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["code", "accountId", "accountType", "contact", "species", "animalCount", "urgency", "injured", "stillThere", "description", "address", "status", "createdAt", "updatedAt"]
+      "required": ["code", "accountId", "accountType", "contact", "species", "animalCount", "urgency", "injured", "aggressiveOrThreat", "stillThere", "description", "address", "status", "createdAt", "updatedAt"]
     },
     "AdoptionRequest": {
       "title": "AdoptionRequest",
-      "description": "Permanent adoption application for an animal in the shelter.",
+      "description": "Permanent adoption application submitted by a verified signed-in user for an available shelter animal.",
       "type": "object",
       "properties": {
         "code": { "type": "string", "pattern": "^AD-[A-Z0-9]{6}$", "maxLength": 16 },
         "animalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "animalName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "accountId": { "type": "string", "minLength": 3, "maxLength": 128 },
-        "accountType": { "type": "string", "enum": ["google", "demo"] },
-        "accountEmail": { "type": "string", "maxLength": 120 },
-        "applicantName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "contact": { "type": "string", "minLength": 5, "maxLength": 120 },
         "age": { "type": "integer" },
-        "city": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 120 },
         "occupation": { "type": "string", "maxLength": 80 },
         "housing": { "type": "string", "enum": ["House", "Apartment", "Condo", "Other"] },
         "ownsOrRents": { "type": "string", "enum": ["Own", "Rent"] },
@@ -88,41 +116,80 @@
         "experience": { "type": "string", "minLength": 1, "maxLength": 60 },
         "hoursAlone": { "type": "string", "minLength": 1, "maxLength": 60 },
         "visitTime": { "type": "string", "enum": ["Anytime", "Weekdays", "Weekends"] },
-        "reason": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "reason": { "type": "string", "minLength": 15, "maxLength": 2000 },
         "agreedHomeVisit": { "type": "boolean" },
         "agreedLifetimeCare": { "type": "boolean" },
+        "agreedRabiesCompliance": { "type": "boolean" },
         "agreedPrivacy": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "screening", "approved", "rejected"] },
+        "reviewNotes": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["code", "animalId", "animalName", "accountId", "accountType", "applicantName", "contact", "age", "city", "housing", "ownsOrRents", "householdSize", "hasYard", "experience", "hoursAlone", "visitTime", "reason", "agreedHomeVisit", "agreedLifetimeCare", "agreedPrivacy", "status", "createdAt", "updatedAt"]
+      "required": ["code", "animalId", "animalName", "accountId", "accountEmail", "applicantName", "contact", "age", "city", "housing", "ownsOrRents", "householdSize", "hasYard", "experience", "hoursAlone", "visitTime", "reason", "agreedHomeVisit", "agreedLifetimeCare", "agreedRabiesCompliance", "agreedPrivacy", "status", "createdAt", "updatedAt"]
     },
     "TrackingEntry": {
       "title": "TrackingEntry",
-      "description": "Zero-PII live status projection keyed by tracking code.",
+      "description": "Zero-PII live status projection keyed by tracking code for cross-device tracking.",
       "type": "object",
       "properties": {
         "code": { "type": "string", "pattern": "^(RP|AD)-[A-Z0-9]{6}$", "maxLength": 16 },
         "kind": { "type": "string", "enum": ["report", "adoption"] },
         "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "status": { "type": "string", "enum": ["new", "dispatched", "rescued", "closed", "pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["new", "verified", "dispatched", "rescued", "closed", "pending", "screening", "approved", "rejected"] },
+        "summaryNote": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "kind", "label", "status", "createdAt", "updatedAt"]
     },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable accountability log of staff, veterinarian, and admin actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "staff", "vet"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["report", "adoption", "animal", "staff_role", "privacy_request", "policy"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "PrivacyRequest": {
+      "title": "PrivacyRequest",
+      "description": "Data Privacy Act (RA 10173) data access, correction, or deletion request.",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "requestType": { "type": "string", "enum": ["access", "correction", "deletion"] },
+        "targetCode": { "type": "string", "maxLength": 30 },
+        "details": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "in_review", "resolved"] },
+        "resolutionNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["accountId", "accountEmail", "requesterName", "requestType", "details", "status", "createdAt", "updatedAt"]
+    },
     "PublicStats": {
       "title": "PublicStats",
-      "description": "Public summary counters synchronized by the admin console.",
+      "description": "Public summary counters synchronized by operations staff and admin.",
       "type": "object",
       "properties": {
         "rescuedCount": { "type": "integer" },
         "adoptedCount": { "type": "integer" },
         "availableCount": { "type": "integer" },
+        "sanctuaryCount": { "type": "integer" },
+        "activeReportsCount": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["rescuedCount", "adoptedCount", "availableCount", "updatedAt"]
+      "required": ["rescuedCount", "adoptedCount", "availableCount", "sanctuaryCount", "activeReportsCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -130,21 +197,33 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profiles synced from Google Sign-In."
     },
+    "/staff_roles/{userId}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Role-based access hierarchy (super_admin, staff, vet) governed by Super Admin."
+    },
     "/animals/{animalId}": {
       "schema": { "$ref": "#/entities/Animal" },
-      "description": "Publicly readable catalog of adoptable animals synced live from admin."
+      "description": "Publicly readable registry of shelter, adoption, and sanctuary animals."
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/Report" },
-      "description": "Stray animal rescue reports visible only to the owning Google account or admin."
+      "description": "Stray animal rescue reports visible only to the owning Google account, Staff, or Super Admin."
     },
     "/adoption_requests/{requestId}": {
       "schema": { "$ref": "#/entities/AdoptionRequest" },
-      "description": "Adoption applications visible only to the owning Google account or admin."
+      "description": "Permanent adoption applications visible only to the owning Google account, Staff, or Super Admin."
     },
     "/tracking/{code}": {
       "schema": { "$ref": "#/entities/TrackingEntry" },
-      "description": "Zero-PII status tracker allowing single-document live lookup by code."
+      "description": "Zero-PII live status tracker allowing single-document lookup by tracking code."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational audit logs readable by authorized operations team members."
+    },
+    "/privacy_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PrivacyRequest" },
+      "description": "Data Privacy Act correction/deletion requests visible to the requesting user and Super Admin."
     },
     "/stats/public": {
       "schema": { "$ref": "#/entities/PublicStats" },

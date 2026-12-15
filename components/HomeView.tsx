@@ -1,255 +1,370 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
-  AlertTriangle,
   ArrowRight,
   ArrowUp,
-  BellRing,
   ClipboardCheck,
+  Compass,
   ExternalLink,
+  HeartHandshake,
   Mail,
-  MapPin,
   Phone,
   Send,
+  Stethoscope,
 } from 'lucide-react';
+import { db } from '@/lib/firebase';
+import { PublicStats, ReportUrgency } from '@/lib/types';
 import { SITE } from '@/lib/utils';
-import { useLanguage } from './LanguageProvider';
 import ReportForm from './ReportForm';
+import AdoptionCatalog from './AdoptionCatalog';
+import TrackingLookup from './TrackingLookup';
+import PoliciesHub from './PoliciesHub';
 
-export default function HomeView() {
-  const { lang } = useLanguage();
+const HOW_IT_WORKS_STEPS = [
+  {
+    num: '01',
+    icon: Send,
+    title: 'Report Sighting',
+    desc: 'Pin GPS location, urgency level, and optional photos without needing an account.',
+  },
+  {
+    num: '02',
+    icon: ClipboardCheck,
+    title: 'Manual Review',
+    desc: 'Coordinators verify details and safety conditions before assigning field help.',
+  },
+  {
+    num: '03',
+    icon: Stethoscope,
+    title: 'Veterinary Care',
+    desc: 'Intake records track vaccines, anti-rabies shots, quarantine, and recovery.',
+  },
+  {
+    num: '04',
+    icon: HeartHandshake,
+    title: 'Permanent Placement',
+    desc: 'Cleared animals enter vetted adoption screening or lifelong sanctuary care.',
+  },
+];
 
-  const quickSteps =
-    lang === 'fil'
-      ? [
-          {
-            icon: Send,
-            num: '1',
-            title: 'Mag-ulat',
-            desc: 'Ilagay ang lokasyon, kalagayan, at larawan ng hayop.',
-          },
-          {
-            icon: ClipboardCheck,
-            num: '2',
-            title: 'Susuriin ng staff',
-            desc: 'Bineberipika namin ang ulat at inuuna ang malubhang kaso.',
-          },
-          {
-            icon: BellRing,
-            num: '3',
-            title: 'Makakatanggap ka ng update',
-            desc: 'Lalabas sa bell icon kapag nasuri o na-aksyunan na ang ulat.',
-          },
-        ]
-      : [
-          {
-            icon: Send,
-            num: '1',
-            title: 'Report',
-            desc: 'Pin the street or landmark and describe what the animal needs.',
-          },
-          {
-            icon: ClipboardCheck,
-            num: '2',
-            title: 'Staff reviews',
-            desc: 'Every report is checked manually so urgent cases get attention first.',
-          },
-          {
-            icon: BellRing,
-            num: '3',
-            title: 'You get updates',
-            desc: 'See live status changes in the notification bell as your report moves forward.',
-          },
-        ];
+const CORE_VALUES = [
+  [
+    'P',
+    'Protection',
+    'Safeguarding stray and neglected animals from road hazards, hunger, and harm.',
+  ],
+  [
+    'A',
+    'Accountability',
+    'Logging every rescue, veterinary update, and custody transfer clearly.',
+  ],
+  [
+    'L',
+    'Lifelong Care',
+    'Committing to permanent homes or lifelong sanctuary residency.',
+  ],
+  [
+    'A',
+    'Advocacy',
+    'Promoting responsible pet guardianship and RA 8485 / RA 9482 awareness.',
+  ],
+  [
+    'G',
+    'Genuine Compassion',
+    'Treating every animal, reporter, and adopter with patience and empathy.',
+  ],
+  [
+    'I',
+    'Integrity',
+    'Operating transparently, protecting privacy, and refusing live fundraising.',
+  ],
+] as const;
 
-  const detailedSteps =
-    lang === 'fil'
-      ? [
-          {
-            num: '01',
-            title: 'Mabilis na Pag-uulat ng Lokasyon',
-            desc: 'Hindi na kailangang malunod sa mga group chat o comment section. Isumite ang eksaktong kalye, landmark, o GPS pin sa loob ng dalawang minuto.',
-          },
-          {
-            num: '02',
-            title: 'Manwal na Pagsusuri ng Staff',
-            desc: 'Sinusuri ng tao ang bawat ulat. Walang awtomatikong pagpapadala upang masigurong tama at ligtas ang bawat hakbang.',
-          },
-          {
-            num: '03',
-            title: 'Direktang Abiso sa Notification Bell',
-            desc: 'Kapag nabasa na, may papunta nang grupo, o sarado na ang kaso, makikita mo agad ang abiso sa itaas ng pahina.',
-          },
-        ]
-      : [
-          {
-            num: '01',
-            title: 'Structured Sighting Intake',
-            desc: 'Instead of losing stray sightings inside social media comments and group chats, pin the exact street, landmark, or GPS point in under two minutes.',
-          },
-          {
-            num: '02',
-            title: 'Human Review & Triage',
-            desc: 'Every submission is checked manually by staff before any follow-up action is taken, helping prioritize visibly injured or vulnerable animals.',
-          },
-          {
-            num: '03',
-            title: 'Clear Status Notifications',
-            desc: 'As staff update your report from Received to Reviewed or Assisted, your notification bell updates automatically without forcing you to guess.',
-          },
-        ];
+export default function HomeView({ mapsApiKey }: { mapsApiKey?: string }) {
+  const [stats, setStats] = useState<PublicStats | null>(null);
+  const [quickUrgency, setQuickUrgency] = useState<ReportUrgency>('Urgent');
+  const [quickSpecies, setQuickSpecies] = useState('Dog');
+  const [quickLandmark, setQuickLandmark] = useState('');
 
-  const coreValues =
-    lang === 'fil'
-      ? [
-          ['P', 'Protection', 'Pagprotekta sa mga ligaw at napabayaang hayop laban sa kapahamakan.'],
-          ['A', 'Accountability', 'Malinaw na pagtatala ng bawat ulat at aksyon ng team.'],
-          ['L', 'Lifelong Care', 'Pagtataguyod ng pangmatagalang pag-aalaga at pagiging responsableng tagapag-alaga.'],
-          ['A', 'Advocacy', 'Paghihikayat ng maayos at responsableng pag-uulat sa komunidad.'],
-          ['G', 'Genuine Compassion', 'Pagbibigay ng malasakit at paggalang sa mga hayop at nag-uulat.'],
-          ['I', 'Integrity', 'Pagprotekta sa pribadong impormasyon at tapat na komunikasyon sa publiko.'],
-        ]
-      : [
-          ['P', 'Protection', 'Helping safeguard stray and neglected animals from preventable harm.'],
-          ['A', 'Accountability', 'Keeping clear, organized records of every report reviewed by staff.'],
-          ['L', 'Lifelong Care', 'Encouraging responsible community care and long-term welfare awareness.'],
-          ['A', 'Advocacy', 'Replacing scattered social posts with calm, reliable community reporting.'],
-          ['G', 'Genuine Compassion', 'Treating every animal and concerned citizen with patience and respect.'],
-          ['I', 'Integrity', 'Being honest about our prototype scope and protecting your contact privacy.'],
-        ];
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'stats', 'public'),
+      (snap) => {
+        if (snap.exists()) {
+          setStats(snap.data() as PublicStats);
+        }
+      },
+      () => {
+        // Public stats optional before first coordinator sync
+      },
+    );
+    return () => unsub();
+  }, []);
 
-  const faqs =
-    lang === 'fil'
-      ? [
-          [
-            'Paano ko malalaman kung nasuri na ang ulat ko?',
-            'May lalabas na bilang at maikling pop-up sa notification bell sa itaas kapag na-update ng staff ang status ng ulat mo.',
-          ],
-          [
-            'Emergency rescue hotline ba ito?',
-            'Hindi. Ito ay isang prototype reporting tool para sa pilot testing sa Sta. Mesa. Para sa malubhang sugatang hayop, tumawag o pumunta agad sa pinakamalapit na vet.',
-          ],
-          [
-            'Kailangan ko ba ng Google account para makapag-ulat?',
-            'Hindi. Maaari kang mag-sign in gamit ang Google o gumamit ng kahit anong pangalan at email upang maihiwalay at masundan ang iyong mga ulat.',
-          ],
-          [
-            'Sino ang nakakakita ng phone number at address ko?',
-            'Ang mga personal na detalye ay nakatago sa publiko at tanging ang account mo at awtorisadong staff lamang ang maaaring makakita.',
-          ],
-        ]
-      : [
-          [
-            'How will I know when my report is reviewed?',
-            'Whenever staff update your report, the notification bell in the top bar shows an unread badge and a short alert with the new status.',
-          ],
-          [
-            'Is this a 24/7 emergency dispatch service?',
-            "No. This is an early-stage prototype for Sta. Mesa community reporting. For badly injured animals, contact a vet right away. This isn't an emergency line.",
-          ],
-          [
-            'Do I need a Google account to submit a report?',
-            'No. You can sign in with Google to sync across devices, or simply submit with your contact info or a guest profile on this browser.',
-          ],
-          [
-            'Who can see my phone number and details?',
-            'Personal contact details are private in the database and restricted to your signed-in account and authorized staff.',
-          ],
-        ];
+  const handleQuickStartReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('pawhaven-prefill-report', {
+          detail: {
+            urgency: quickUrgency,
+            species: quickSpecies,
+            landmark: quickLandmark.trim(),
+          },
+        }),
+      );
+      document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   return (
     <main id="top">
-      {/* Deep Plum-Violet Gradient Hero */}
-      <section
-        className="py-12 sm:py-18 bg-linear-to-br from-[#1E1035] via-[#341A63] to-[#4C2485] text-white"
-        style={{
-          backgroundImage:
-            'radial-gradient(circle at 82% 18%, rgba(251, 191, 36, 0.14), transparent 46%), linear-gradient(135deg, #1E1035 0%, #341A63 52%, #4C2485 100%)',
-        }}
-      >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
+      {/* Calm Personal Advocacy Hero */}
+      <section className="pt-10 pb-14 sm:pt-14 sm:pb-18 bg-linear-to-b from-[#EAF1EB] via-[#F3F6F2] to-[#FAF8F4] border-b border-[#E3E1DA]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-            <div className="lg:col-span-6 flex flex-col justify-center animate-fade-up">
-              <p className="text-xs font-bold tracking-wide text-amber-300">
-                Sta. Mesa Community Stray Reporting Prototype
+            <div className="lg:col-span-7 animate-fade-up">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+                Personal Animal Welfare Initiative
               </p>
 
-              <h1 className="text-3xl sm:text-5xl font-bold text-white tracking-tight leading-[1.1] mt-3">
-                {lang === 'fil'
-                  ? 'May nakitang ligaw na hayop na nangangailangan ng tulong? I-ulat at sundan ang update.'
-                  : 'See a stray animal in need? Report it and track what happens next.'}
+              <h1 className="text-4xl sm:text-5xl lg:text-[3.25rem] font-semibold tracking-tight leading-[1.08] mt-3">
+                <span className="text-[#23332C] block">Calm, accountable rescue</span>
+                <span className="text-[#4B7E65] block mt-1">for every stray in our care.</span>
               </h1>
 
-              <p className="text-base sm:text-lg text-violet-100 mt-4 leading-relaxed max-w-xl">
-                {lang === 'fil'
-                  ? 'Ilagay ang eksaktong kalye o landmark, magdagdag ng larawan kung ligtas, at makatanggap ng abiso kapag sinuri ng staff ang iyong ulat.'
-                  : 'Pin the exact street or landmark, attach a photo when safe, and get notified in your bell icon as staff review your report.'}
+              <p className="text-base sm:text-lg text-[#54625B] mt-4 leading-relaxed max-w-xl">
+                A personal advocacy initiative replacing scattered social posts with documented
+                stray reporting, veterinary tracking, and permanent placement.
               </p>
 
-              {/* Single Prominent Primary CTA */}
-              <div className="mt-7">
-                <a
-                  href="#report"
-                  className="group inline-flex items-center justify-center gap-2.5 w-full sm:w-auto px-7 py-4 bg-amber-400 hover:bg-amber-300 text-stone-950 text-base font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] shadow-lg whitespace-nowrap"
-                >
-                  <span>{lang === 'fil' ? 'Mag-ulat ng Ligaw na Hayop' : 'Report a Stray Animal'}</span>
-                  <ArrowRight className="w-5 h-5 transition-transform duration-200 group-hover:translate-x-1" />
-                </a>
-              </div>
-
-              {/* Required Emergency Disclaimer Right Near the Report Button */}
-              <div className="mt-4 p-3.5 rounded-xl bg-[#160B29]/75 border border-amber-400/50 text-amber-100 flex items-start gap-2.5 text-xs sm:text-sm leading-snug max-w-xl">
-                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                <span>
-                  {lang === 'fil'
-                    ? 'Para sa malubhang sugatang hayop, tumawag o pumunta agad sa beterinaryo. Hindi ito emergency hotline.'
-                    : "For badly injured animals, contact a vet right away. This isn't an emergency line."}
-                </span>
+              {/* Strictly Essential Outcome Metrics */}
+              <div className="mt-7 pt-5 border-t border-[#DAE4DC] flex flex-wrap items-center gap-x-8 gap-y-2.5 text-xs sm:text-sm text-[#54625B]">
+                <div>
+                  <strong className="font-mono text-base sm:text-lg font-semibold text-[#23332C] tabular-nums mr-1.5">
+                    {stats?.rescuedCount ?? 0}
+                  </strong>
+                  Rescued
+                </div>
+                <div>
+                  <strong className="font-mono text-base sm:text-lg font-semibold text-[#3E6F58] tabular-nums mr-1.5">
+                    {stats?.adoptedCount ?? 0}
+                  </strong>
+                  Adopted
+                </div>
+                <div>
+                  <strong className="font-mono text-base sm:text-lg font-semibold text-[#23332C] tabular-nums mr-1.5">
+                    {stats?.sanctuaryCount ?? 0}
+                  </strong>
+                  In Sanctuary
+                </div>
               </div>
             </div>
 
-            {/* Authentic Local Community Dog Photo */}
-            <div className="lg:col-span-6 animate-fade-up delay-1">
-              <figure className="rounded-2xl overflow-hidden border border-violet-300/25 bg-[#160B29] shadow-xl">
-                <div className="aspect-4/3 overflow-hidden">
-                  <img
-                    src="/images/community-aspin.jpg"
-                    alt="Community Philippine Aspin resting calmly on a shaded neighborhood sidewalk in Manila"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover transition-transform duration-500 ease-out hover:scale-[1.02]"
-                  />
-                </div>
-                <figcaption className="px-4 py-2.5 bg-[#160B29]/95 border-t border-violet-900/70 text-xs text-violet-100">
-                  {lang === 'fil'
-                    ? 'Pilot area ng pag-uulat: mga kalye at barangay malapit sa Sta. Mesa, Maynila.'
-                    : 'Pilot reporting area: neighborhood streets around Sta. Mesa, Manila.'}
-                </figcaption>
-              </figure>
+            <div className="lg:col-span-5 animate-fade-up delay-1">
+              <div className="aspect-4/3 rounded-2xl overflow-hidden border border-[#DAE4DC] bg-white shadow-sm">
+                <img
+                  src="/images/community-aspin.jpg"
+                  alt="Community dog resting calmly on a quiet neighborhood sidewalk"
+                  className="w-full h-full object-cover transition-transform duration-500 ease-out hover:scale-[1.02]"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Short 3-Step "How it works" Line Under Hero */}
-          <div
-            aria-label={lang === 'fil' ? 'Tatlong hakbang' : 'How it works summary'}
-            className="mt-10 sm:mt-12 grid sm:grid-cols-3 gap-4"
+          {/* Focused Quick Triage Bar */}
+          <form
+            onSubmit={handleQuickStartReport}
+            className="mt-10 bg-white border border-[#DCE4DC] rounded-2xl shadow-sm p-3 sm:p-4 animate-fade-up delay-2"
           >
-            {quickSteps.map((step, idx) => {
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="hero-urgency"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#64716B] mb-1"
+                >
+                  Situation Urgency
+                </label>
+                <select
+                  id="hero-urgency"
+                  value={quickUrgency}
+                  onChange={(e) => setQuickUrgency(e.target.value as ReportUrgency)}
+                  className="w-full px-3 py-2.5 text-sm bg-[#FAF8F4] border border-[#E3E1DA] rounded-xl text-[#23332C] focus:outline-none focus:ring-2 focus:ring-[#3E6F58]"
+                >
+                  <option value="Emergency">Emergency (Injured / Danger)</option>
+                  <option value="Urgent">Urgent (Stranded / Weak)</option>
+                  <option value="Standard">Standard Sighting</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="hero-species"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#64716B] mb-1"
+                >
+                  Animal
+                </label>
+                <select
+                  id="hero-species"
+                  value={quickSpecies}
+                  onChange={(e) => setQuickSpecies(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm bg-[#FAF8F4] border border-[#E3E1DA] rounded-xl text-[#23332C] focus:outline-none focus:ring-2 focus:ring-[#3E6F58]"
+                >
+                  <option value="Dog">Dog (Aspin)</option>
+                  <option value="Cat">Cat (Puspin)</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="hero-landmark"
+                  className="block text-[11px] font-semibold uppercase tracking-wider text-[#64716B] mb-1"
+                >
+                  Nearby Street or Landmark
+                </label>
+                <input
+                  id="hero-landmark"
+                  type="text"
+                  value={quickLandmark}
+                  onChange={(e) => setQuickLandmark(e.target.value)}
+                  placeholder="Street or nearby landmark"
+                  className="w-full px-3 py-2.5 text-sm bg-[#FAF8F4] border border-[#E3E1DA] rounded-xl text-[#23332C] placeholder:text-[#8E9B94] focus:outline-none focus:ring-2 focus:ring-[#3E6F58]"
+                />
+              </div>
+
+              <div className="md:col-span-4 flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#3E6F58] hover:bg-[#315946] text-white text-sm font-semibold rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <span>Start Rescue Report</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <a
+                  href="#animals"
+                  className="inline-flex items-center justify-center px-3.5 py-2.5 bg-[#EEF3EE] hover:bg-[#E1EAE2] text-[#2E5945] text-xs sm:text-sm font-semibold rounded-xl transition-colors whitespace-nowrap"
+                >
+                  Animals in Care
+                </a>
+                <a
+                  href="#track"
+                  aria-label="Track existing case code"
+                  className="inline-flex items-center justify-center p-2.5 border border-[#E3E1DA] hover:bg-[#FAF8F4] text-[#54625B] hover:text-[#23332C] rounded-xl transition-colors shrink-0"
+                  title="Track Case"
+                >
+                  <Compass className="w-4 h-4 text-[#3E6F58]" />
+                </a>
+              </div>
+            </div>
+          </form>
+
+          <p className="mt-3 text-xs text-[#64716B] px-1">
+            Personal welfare initiative. For life-threatening trauma, contact a licensed veterinary
+            clinic immediately.
+          </p>
+        </div>
+      </section>
+
+      {/* Dedicated Section 1: What Is Pawhaven & Core Values */}
+      <section id="about" className="py-16 sm:py-20 bg-[#FAF8F4]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
+          <div className="grid lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-5 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+                What Is Pawhaven
+              </p>
+              <h2 className="text-3xl sm:text-4xl font-semibold text-[#23332C] tracking-tight">
+                Personal Animal Welfare Advocacy
+              </h2>
+            </div>
+
+            <div className="lg:col-span-7 space-y-4">
+              <p className="text-[#54625B] leading-relaxed">
+                Pawhaven is a personal, student-founded animal welfare advocacy initiative, not a
+                business, foster agency, or fundraising charity. It organizes stray rescue reporting,
+                veterinary documentation, and permanent adoption or sanctuary placement in one clear
+                record system.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href="#how-it-works"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#EEF3EE] hover:bg-[#E1EAE2] text-[#2E5945] text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                >
+                  <span>See How It Works</span>
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <a
+                  href="#policies"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-[#F3F1EB] border border-[#D4D2CA] text-[#23332C] text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                >
+                  <span>Governance &amp; Policies</span>
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-10 border-t border-[#E3E1DA]">
+            <div className="mb-6">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+                Core Values: P.A.L.A.G.I.
+              </p>
+              <h3 className="text-xl sm:text-2xl font-semibold text-[#23332C] mt-1">
+                Six Guiding Principles
+              </h3>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {CORE_VALUES.map(([letter, word, body]) => (
+                <div
+                  key={word}
+                  className="bg-white border border-[#E3E1DA] rounded-xl p-5 space-y-1.5"
+                >
+                  <h4 className="text-base font-semibold text-[#23332C]">
+                    <span className="text-[#3E6F58] font-mono mr-2">{letter}.</span>
+                    {word}
+                  </h4>
+                  <p className="text-sm text-[#54625B] leading-relaxed">{body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Dedicated Section 2: How It Works */}
+      <section id="how-it-works" className="py-16 sm:py-20 bg-white border-t border-[#E3E1DA]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="max-w-2xl mb-10">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+              How It Works
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-semibold text-[#23332C] tracking-tight mt-1.5">
+              Four Clear Stages from Report to Placement
+            </h2>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {HOW_IT_WORKS_STEPS.map((step) => {
               const Icon = step.icon;
-              const delayClass = idx === 0 ? 'delay-1' : idx === 1 ? 'delay-2' : 'delay-3';
               return (
                 <div
                   key={step.num}
-                  className={`animate-fade-up ${delayClass} bg-[#FAF8FD] text-zinc-950 rounded-xl p-5 border border-violet-200/80 flex items-start gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md`}
+                  className="rounded-2xl bg-[#FAF8F4] border border-[#E3E1DA] p-5 flex flex-col gap-3"
                 >
-                  <div className="w-10 h-10 rounded-lg bg-violet-800 text-white flex items-center justify-center shrink-0">
-                    <Icon className="w-5 h-5" />
+                  <div className="flex items-center justify-between">
+                    <div className="w-10 h-10 rounded-xl bg-[#EEF3EE] border border-[#D5E2D8] text-[#3E6F58] flex items-center justify-center">
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    <span className="text-xs font-mono font-semibold text-[#3E6F58] tabular-nums">
+                      STEP {step.num}
+                    </span>
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-zinc-950">
-                      {step.num}. {step.title}
-                    </div>
-                    <p className="text-xs sm:text-sm text-zinc-700 mt-1 leading-snug">{step.desc}</p>
+                    <h3 className="text-base font-semibold text-[#23332C]">{step.title}</h3>
+                    <p className="text-sm text-[#54625B] mt-1 leading-relaxed">{step.desc}</p>
                   </div>
                 </div>
               );
@@ -258,284 +373,127 @@ export default function HomeView() {
         </div>
       </section>
 
-      {/* Public Stray Reporting Form (Primary Prototype Module) */}
-      <ReportForm />
+      {/* Primary Module 1: Stray & Emergency Reporting */}
+      <ReportForm mapsApiKey={mapsApiKey} />
 
-      {/* Detailed How It Works & P.A.L.A.G.I. */}
-      <section id="how" className="py-16 sm:py-24 bg-[#FAF8FD] border-t border-violet-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-            <div className="lg:col-span-5 lg:sticky lg:top-24">
-              <p className="text-xs font-bold tracking-wide text-violet-900">
-                {lang === 'fil' ? 'Paano Gumagana ang Prototype' : 'How the Reporting Loop Works'}
-              </p>
-              <h2 className="text-3xl sm:text-4xl font-bold text-zinc-950 tracking-tight mt-2">
-                {lang === 'fil'
-                  ? 'Mula sa Sighting Hanggang sa Pagsusuri'
-                  : 'From Street Sighting to Clear Follow-Up'}
-              </h2>
-              <p className="text-zinc-800 mt-4 leading-relaxed">
-                {lang === 'fil'
-                  ? 'Kadalasang natatabunan ang mga post tungkol sa ligaw na hayop sa social media. Sa Pawhaven, maayos na naitatala ang bawat ulat at malinaw mong nakikita ang bawat update.'
-                  : 'Stray sightings often get buried inside group chats and comment threads. Pawhaven keeps reports organized in one place and notifies you when staff review them.'}
-              </p>
-              <div className="mt-6">
-                <a
-                  href="#report"
-                  className="group inline-flex items-center gap-2 px-5 py-3 bg-violet-800 hover:bg-violet-900 text-white text-sm font-bold rounded-lg transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98]"
-                >
-                  <span>{lang === 'fil' ? 'Mag-ulat Ngayon' : 'Submit a Stray Report'}</span>
-                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-                </a>
+      {/* Primary Module 2: Animals in Care & Adoption */}
+      <AdoptionCatalog />
+
+      {/* Primary Module 3: Dedicated Case Lookup & Active Case Progress */}
+      <TrackingLookup />
+
+      {/* Primary Module 4: Governance & RA 10173 Privacy Hub */}
+      <PoliciesHub />
+
+      {/* Balanced Botanical Footer */}
+      <footer className="bg-[#23332C] text-[#D7DFDA] border-t border-[#2E4239]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10 text-sm pb-10 border-b border-[#32473E]">
+            <div className="md:col-span-5 space-y-3">
+              <div className="font-display text-2xl font-bold text-white tracking-tight">
+                {SITE.name}
               </div>
+              <p className="text-sm text-[#B7C4BC] leading-relaxed max-w-md">
+                Personal animal welfare, rescue coordination, and sanctuary initiative preparing
+                compliant operations under RA 8485, RA 9482, and RA 10173.
+              </p>
+              <p className="text-xs text-[#8FA398]">
+                Advocacy and rescue coordination only. No live donations or temporary fostering.
+              </p>
             </div>
 
-            <div className="lg:col-span-7 divide-y divide-violet-200 border border-violet-200 bg-white rounded-2xl px-6 shadow-xs">
-              {detailedSteps.map((step) => (
-                <div key={step.num} className="py-6 flex gap-5 sm:gap-6 items-start">
-                  <div className="font-mono text-sm font-bold text-violet-800 pt-0.5 shrink-0">
-                    {step.num}
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-zinc-950">{step.title}</h3>
-                    <p className="text-sm text-zinc-700 mt-1.5 leading-relaxed">{step.desc}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Core Values: P.A.L.A.G.I. */}
-          <div className="mt-16 sm:mt-20 pt-12 border-t border-violet-200">
-            <div className="max-w-2xl mb-8">
-              <h3 className="text-2xl font-bold text-zinc-950">
-                {lang === 'fil' ? 'Ginagabayan ng P.A.L.A.G.I.' : 'Guided by P.A.L.A.G.I.'}
+            <div className="md:col-span-4 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#B4D1BF]">
+                Navigate
               </h3>
-              <p className="text-sm text-zinc-700 mt-2">
-                {lang === 'fil'
-                  ? 'Mula sa salitang Filipino na nangangahulugang "palagi," ito ang anim na haligi ng proyektong ito.'
-                  : 'Rooted in the Filipino word meaning "always," these six principles guide how this student-built platform handles reports and community trust.'}
-              </p>
-            </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {coreValues.map(([letter, word, body]) => (
-                <div
-                  key={word}
-                  className="bg-white border border-violet-200 rounded-xl p-5 space-y-1.5 transition-all duration-200 hover:-translate-y-0.5 hover:border-violet-400 hover:shadow-sm"
-                >
-                  <h4 className="text-sm font-bold text-zinc-950">
-                    <span className="text-violet-800 font-mono mr-1.5">{letter}.</span>
-                    {word}
-                  </h4>
-                  <p className="text-sm text-zinc-700 leading-relaxed">{body}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* FAQ & Real Contact Point */}
-      <section id="faq" className="py-16 sm:py-24 bg-[#F0ECF7] border-t border-violet-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-10 lg:gap-12">
-          <div className="lg:col-span-7">
-            <p className="text-xs font-bold tracking-wide text-violet-900">
-              {lang === 'fil' ? 'Mga Tanong at Pribasiya' : 'Questions & Privacy'}
-            </p>
-            <h2 className="text-3xl font-bold text-zinc-950 tracking-tight mt-2">
-              {lang === 'fil' ? 'Mga Madalas Itanong' : 'Frequently Asked Questions'}
-            </h2>
-            <div className="mt-6 divide-y divide-violet-200 border border-violet-200 bg-white rounded-2xl px-6 shadow-xs">
-              {faqs.map(([q, a]) => (
-                <details key={q} className="py-5 group">
-                  <summary className="text-sm sm:text-base font-bold text-zinc-950 cursor-pointer list-none flex items-center justify-between gap-4">
-                    <span>{q}</span>
-                    <span className="text-violet-800 group-open:rotate-45 transition-transform duration-200 text-lg leading-none shrink-0">
-                      +
-                    </span>
-                  </summary>
-                  <p className="text-sm text-zinc-700 mt-3 leading-relaxed pr-4 animate-fade-up">{a}</p>
-                </details>
-              ))}
-            </div>
-          </div>
-
-          <div className="lg:col-span-5">
-            <div className="bg-white border border-violet-200 rounded-2xl p-7 sm:p-8 shadow-xs">
-              <h2 className="text-xl font-bold text-zinc-950">
-                {lang === 'fil' ? 'Makipag-ugnayan sa Project Team' : 'Contact the Project Lead'}
-              </h2>
-              <p className="text-sm text-zinc-700 mt-2 leading-relaxed">
-                {lang === 'fil'
-                  ? 'Binuo ito bilang maagang prototype para sa Sta. Mesa stray reporting. Mag-email kung may feedback o nais makipagtulungan.'
-                  : 'Testing the prototype or interested in local rescue collaboration in Sta. Mesa? Reach the developer directly.'}
-              </p>
-
-              <div className="mt-6 space-y-5 text-sm">
-                <div className="flex items-start gap-3">
-                  <Mail className="w-4 h-4 text-violet-800 mt-1 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-zinc-700">
-                      {lang === 'fil' ? 'Direktang Email' : 'Direct Email'}
-                    </div>
-                    <a
-                      href={`mailto:${SITE.email}`}
-                      className="font-bold text-zinc-950 hover:text-violet-800 transition-colors break-all"
-                    >
-                      {SITE.email}
-                    </a>
-                  </div>
-                </div>
-
-                {SITE.facebookUrl && (
-                  <div className="flex items-start gap-3">
-                    <ExternalLink className="w-4 h-4 text-violet-800 mt-1 shrink-0" />
-                    <div>
-                      <div className="text-xs font-semibold text-zinc-700">Facebook Page</div>
-                      <a
-                        href={SITE.facebookUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-bold text-zinc-950 hover:text-violet-800 transition-colors"
-                      >
-                        Pawhaven Community Page
-                      </a>
-                    </div>
-                  </div>
-                )}
-
-                {SITE.hotline && (
-                  <div className="flex items-start gap-3">
-                    <Phone className="w-4 h-4 text-violet-800 mt-1 shrink-0" />
-                    <div>
-                      <div className="text-xs font-semibold text-zinc-700">Coordinator Line</div>
-                      <a
-                        href={`tel:${SITE.hotline.replace(/\s+/g, '')}`}
-                        className="font-bold text-zinc-950 hover:text-violet-800 transition-colors"
-                      >
-                        {SITE.hotline}
-                      </a>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-start gap-3">
-                  <MapPin className="w-4 h-4 text-violet-800 mt-1 shrink-0" />
-                  <div>
-                    <div className="text-xs font-semibold text-zinc-700">Pilot Area</div>
-                    <div className="font-bold text-zinc-950">{SITE.address}</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Mid-Bottom Action CTA Band */}
-      <section className="py-12 bg-linear-to-r from-[#2E1656] via-[#45207B] to-[#5B2B9E] text-white border-t border-violet-900/60">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="max-w-xl">
-            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-              {lang === 'fil'
-                ? 'May nakita ka bang ligaw na hayop ngayon?'
-                : 'Spotted a stray animal right now?'}
-            </h2>
-            <p className="text-sm sm:text-base text-violet-100 mt-1.5">
-              {lang === 'fil'
-                ? 'Isumite ang eksaktong lokasyon upang masuri ng staff at masundan mo ang update.'
-                : 'Log the location in under two minutes so staff can review the sighting and notify you.'}
-            </p>
-          </div>
-          <a
-            href="#report"
-            className="group inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-amber-400 hover:bg-amber-300 text-stone-950 text-sm font-bold rounded-xl transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] whitespace-nowrap shrink-0"
-          >
-            <span>{lang === 'fil' ? 'Mag-ulat ng Hayop' : 'Report a Stray Animal'}</span>
-            <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-          </a>
-        </div>
-      </section>
-
-      {/* Footer with Real Contact Point and Quiet Staff Entry */}
-      <footer className="bg-[#160E24] text-zinc-200 border-t border-violet-950">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14">
-          <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-8 text-sm pb-12 border-b border-violet-900/60">
-            <div className="sm:col-span-2 space-y-3">
-              <div className="text-2xl font-bold text-white tracking-tight">{SITE.name}</div>
-              <p className="text-sm text-zinc-300 leading-relaxed max-w-md">
-                {lang === 'fil'
-                  ? 'Isang student-led prototype mula sa Sta. Mesa, Manila para sa mas maayos na pag-uulat ng ligaw na hayop at live na abiso.'
-                  : 'An early-stage community stray reporting prototype developed by a BSIT student in Sta. Mesa, Manila to organize sightings and status updates.'}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <h3 className="text-xs font-bold text-amber-300 tracking-wide">
-                {lang === 'fil' ? 'Nabigasyon' : 'Navigation'}
-              </h3>
-              <ul className="space-y-2.5 text-zinc-300">
+              <ul className="grid grid-cols-2 gap-x-6 gap-y-2.5 text-[#D7DFDA]">
+                <li>
+                  <a href="#about" className="hover:text-white transition-colors">
+                    What Is Pawhaven
+                  </a>
+                </li>
+                <li>
+                  <a href="#animals" className="hover:text-white transition-colors">
+                    Animals in Care
+                  </a>
+                </li>
+                <li>
+                  <a href="#how-it-works" className="hover:text-white transition-colors">
+                    How It Works
+                  </a>
+                </li>
+                <li>
+                  <a href="#track" className="hover:text-white transition-colors">
+                    Track Case
+                  </a>
+                </li>
                 <li>
                   <a href="#report" className="hover:text-white transition-colors">
-                    {lang === 'fil' ? 'Mag-ulat ng Hayop' : 'Report a Stray Animal'}
+                    Report a Stray
                   </a>
                 </li>
                 <li>
-                  <a href="#how" className="hover:text-white transition-colors">
-                    {lang === 'fil' ? 'Paano Gumagana' : 'How It Works'}
-                  </a>
-                </li>
-                <li>
-                  <a href="#faq" className="hover:text-white transition-colors">
-                    {lang === 'fil' ? 'Mga Tanong' : 'FAQ'}
+                  <a href="#policies" className="hover:text-white transition-colors">
+                    Policies &amp; Privacy
                   </a>
                 </li>
               </ul>
             </div>
 
-            <div className="space-y-3">
-              <h3 className="text-xs font-bold text-amber-300 tracking-wide">
-                {lang === 'fil' ? 'Kontak' : 'Contact'}
+            <div className="md:col-span-3 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#B4D1BF]">
+                Coordination
               </h3>
-              <ul className="space-y-2.5 text-zinc-300">
-                <li>
-                  <a href={`mailto:${SITE.email}`} className="hover:text-white transition-colors break-all">
+              <ul className="space-y-2.5 text-[#D7DFDA]">
+                <li className="flex items-start gap-2">
+                  <Mail className="w-4 h-4 text-[#93BEAA] shrink-0 mt-0.5" />
+                  <a href={`mailto:${SITE.email}`} className="hover:text-white break-all">
                     {SITE.email}
                   </a>
                 </li>
+                {SITE.hotline && (
+                  <li className="flex items-start gap-2">
+                    <Phone className="w-4 h-4 text-[#93BEAA] shrink-0 mt-0.5" />
+                    <a href={`tel:${SITE.hotline.replace(/\s+/g, '')}`} className="hover:text-white">
+                      {SITE.hotline}
+                    </a>
+                  </li>
+                )}
                 {SITE.facebookUrl && (
-                  <li>
+                  <li className="flex items-start gap-2">
+                    <ExternalLink className="w-4 h-4 text-[#93BEAA] shrink-0 mt-0.5" />
                     <a
                       href={SITE.facebookUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="hover:text-white transition-colors"
+                      className="hover:text-white"
                     >
-                      Facebook Page
+                      Official Community Page
                     </a>
                   </li>
                 )}
-                <li className="text-zinc-300">{SITE.address}</li>
+                <li className="pt-0.5">
+                  <Link
+                    href="/admin"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B4D1BF] hover:text-white transition-colors"
+                  >
+                    <span>Operations Portal</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </li>
               </ul>
             </div>
           </div>
 
-          <div className="pt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-zinc-300">
-            <p>
-              © 2026 {SITE.name} Prototype.{' '}
-              {lang === 'fil'
-                ? 'Hindi ito kapalit ng agarang serbisyong beterinaryo.'
-                : 'For badly injured animals, contact a vet right away.'}
-            </p>
+          <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A5B3AB]">
+            <p>© 2026 {SITE.name} Personal Initiative. No live monetary donations processed.</p>
             <div className="flex items-center gap-5">
-              <Link href="/admin" className="text-zinc-400 hover:text-zinc-200 transition-colors">
-                {lang === 'fil' ? 'Access ng Staff' : 'Staff Access'}
-              </Link>
+              <span className="font-mono text-[#8FA398]">RA 8485 · RA 9482 · RA 10173</span>
               <a
                 href="#top"
-                className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white transition-colors"
+                className="inline-flex items-center gap-1.5 text-[#D7DFDA] hover:text-white transition-colors"
               >
-                <span>{lang === 'fil' ? 'Bumalik sa itaas' : 'Back to top'}</span>
+                <span>Back to top</span>
                 <ArrowUp className="w-3.5 h-3.5" />
               </a>
             </div>

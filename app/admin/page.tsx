@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -18,35 +17,67 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  Activity,
+  Check,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  FileCheck2,
+  HeartHandshake,
   Lock,
   LogOut,
   Plus,
+  RefreshCw,
   ShieldCheck,
+  Stethoscope,
   Trash2,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ADMIN_EMAIL, auth, db, googleProvider } from '@/lib/firebase';
+import {
+  auth,
+  db,
+  googleProvider,
+  isBootstrappedSuperAdminEmail,
+  SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_EMAILS,
+  writeAuditLog,
+} from '@/lib/firebase';
 import {
   AdoptionRecord,
   AdoptionStatus,
   AnimalRecord,
-  AnimalStatus,
+  AuditLogRecord,
+  BiteHistoryStatus,
+  CareStage,
+  OpsRole,
+  PrivacyRequestRecord,
+  PrivacyRequestStatus,
+  QuarantineStatus,
   ReportRecord,
   ReportStatus,
+  StaffRoleRecord,
   STARTER_ANIMALS,
+  UserProfile,
 } from '@/lib/types';
-import { capitalizeWords, formatTimestamp, resizeImage } from '@/lib/utils';
+import {
+  ADOPTION_STATUS_META,
+  CARE_STAGE_META,
+  formatTimestamp,
+  OPS_ROLE_LABELS,
+  REPORT_STATUS_META,
+  resizeImage,
+  URGENCY_META,
+} from '@/lib/utils';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 
-type AdminTab = 'reports' | 'adoptions' | 'animals';
+type AdminTab = 'reports' | 'animals' | 'adoptions' | 'roles' | 'privacy' | 'audit';
 
 const NEXT_REPORT_ACTION: Record<ReportStatus, { label: string; next: ReportStatus } | null> = {
-  new: { label: 'Dispatch Team', next: 'dispatched' },
+  new: { label: 'Verify Sighting', next: 'verified' },
+  verified: { label: 'Dispatch Team', next: 'dispatched' },
   dispatched: { label: 'Mark Rescued', next: 'rescued' },
   rescued: { label: 'Close Case', next: 'closed' },
   closed: null,
@@ -70,53 +101,139 @@ function exportCsv(rows: Record<string, unknown>[], filename: string) {
   a.click();
 }
 
-export default function AdminConsolePage() {
-  // Auth state: both server passcode (bearer token in memory) & verified Google Admin account
-  const [bearerToken, setBearerToken] = useState<string>('');
+export default function OperationsConsolePage() {
+  // Dual Gate: Verified Google Role Auth + Server Console Passcode
+  const [bearerToken, setBearerToken] = useState('');
   const [needsSetup, setNeedsSetup] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [staffRoleDoc, setStaffRoleDoc] = useState<StaffRoleRecord | null>(null);
 
-  // Console state
+  // Navigation & Filters
   const [tab, setTab] = useState<AdminTab>('reports');
   const [reportFilter, setReportFilter] = useState<'all' | ReportStatus>('all');
   const [adoptionFilter, setAdoptionFilter] = useState<'all' | AdoptionStatus>('all');
-  const [reports, setReports] = useState<ReportRecord[]>([]);
-  const [adoptions, setAdoptions] = useState<AdoptionRecord[]>([]);
-  const [animals, setAnimals] = useState<AnimalRecord[]>([]);
   const [toast, setToast] = useState('');
   const [soundOn, setSoundOn] = useState(false);
 
-  // Add Animal form state
+  // Real-Time Collections
+  const [reports, setReports] = useState<ReportRecord[]>([]);
+  const [animals, setAnimals] = useState<AnimalRecord[]>([]);
+  const [adoptions, setAdoptions] = useState<AdoptionRecord[]>([]);
+  const [staffRoles, setStaffRoles] = useState<StaffRoleRecord[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<UserProfile[]>([]);
+  const [privacyRequests, setPrivacyRequests] = useState<PrivacyRequestRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+
+  // Inline editable notes caches
+  const [reportNotesDraft, setReportNotesDraft] = useState<Record<string, string>>({});
+  const [adoptionNotesDraft, setAdoptionNotesDraft] = useState<Record<string, string>>({});
+  const [privacyNotesDraft, setPrivacyNotesDraft] = useState<Record<string, string>>({});
+
+  // Animal Intake Form
   const [animalName, setAnimalName] = useState('');
   const [animalSpecies, setAnimalSpecies] = useState('Dog');
-  const [animalAgeNum, setAnimalAgeNum] = useState('1');
-  const [animalAgeUnit, setAnimalAgeUnit] = useState<'Months' | 'Years'>('Years');
+  const [animalBreed, setAnimalBreed] = useState('Aspin (Philippine Native)');
+  const [animalAge, setAnimalAge] = useState('1 year');
   const [animalSex, setAnimalSex] = useState<'Male' | 'Female'>('Male');
+  const [animalCareStage, setAnimalCareStage] = useState<CareStage>('intake');
+  const [animalRescueCode, setAnimalRescueCode] = useState('');
   const [animalDesc, setAnimalDesc] = useState('');
-  const [animalPhotoUrl, setAnimalPhotoUrl] = useState('');
   const [animalPhotoFile, setAnimalPhotoFile] = useState<File | null>(null);
-  const [vaccinated, setVaccinated] = useState(true);
-  const [rabiesVaccinated, setRabiesVaccinated] = useState(true);
-  const [spayedNeutered, setSpayedNeutered] = useState(false);
-  const [medicalNotes, setMedicalNotes] = useState('');
+  const [animalVaccinated, setAnimalVaccinated] = useState(true);
+  const [animalRabies, setAnimalRabies] = useState(true);
+  const [animalRabiesDate, setAnimalRabiesDate] = useState('');
+  const [animalDewormed, setAnimalDewormed] = useState(true);
+  const [animalSpayed, setAnimalSpayed] = useState(false);
+  const [animalQuarantine, setAnimalQuarantine] = useState<QuarantineStatus>('cleared');
+  const [animalBiteHistory, setAnimalBiteHistory] = useState<BiteHistoryStatus>('none');
+  const [animalMedNotes, setAnimalMedNotes] = useState('');
   const [savingAnimal, setSavingAnimal] = useState(false);
+
+  // Vet Medical Modal / Inline Editor State
+  const [editingVetAnimalId, setEditingVetAnimalId] = useState<string | null>(null);
+  const [vetDraft, setVetDraft] = useState<{
+    vaccinated: boolean;
+    rabiesVaccinated: boolean;
+    rabiesDate: string;
+    dewormed: boolean;
+    spayedNeutered: boolean;
+    quarantineStatus: QuarantineStatus;
+    biteHistory: BiteHistoryStatus;
+    medicalNotes: string;
+  } | null>(null);
+
+  // Super Admin Role Assignment Form
+  const [roleUid, setRoleUid] = useState('');
+  const [roleEmail, setRoleEmail] = useState('');
+  const [roleDisplayName, setRoleDisplayName] = useState('');
+  const [roleValue, setRoleValue] = useState<OpsRole>('staff');
+  const [roleDepartment, setRoleDepartment] = useState('Rescue Dispatch & Shelter Care');
+  const [roleActive, setRoleActive] = useState(true);
+  const [savingRole, setSavingRole] = useState(false);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const soundRef = useRef(false);
-  const initialLoadRef = useRef({ reports: false, adoptions: false });
-  const prevCountsRef = useRef({ reports: 0, adoptions: 0 });
+  const initialReportsLoadedRef = useRef(false);
+  const prevReportCountRef = useRef(0);
 
-  const isAdminGoogle = Boolean(
-    googleUser &&
-      googleUser.emailVerified &&
-      googleUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase(),
-  );
-  const unlocked = Boolean(bearerToken && isAdminGoogle);
+  const opsRole = useMemo<OpsRole | null>(() => {
+    if (!googleUser || !googleUser.emailVerified) return null;
+    if (isBootstrappedSuperAdminEmail(googleUser.email)) {
+      return 'super_admin';
+    }
+    if (staffRoleDoc?.active) {
+      return staffRoleDoc.role;
+    }
+    return null;
+  }, [googleUser, staffRoleDoc]);
+
+  const isSuperAdmin = opsRole === 'super_admin';
+  const isStaffOrAdmin = opsRole === 'super_admin' || opsRole === 'staff';
+  const unlocked = Boolean(bearerToken && opsRole);
+
+  // Allowed tabs per role
+  const allowedTabs = useMemo<{ id: AdminTab; label: string }[]>(() => {
+    if (!opsRole) return [];
+    if (opsRole === 'vet') {
+      return [
+        { id: 'animals', label: 'Medical & Rabies Compliance' },
+        { id: 'audit', label: 'Audit Logs' },
+      ];
+    }
+    if (opsRole === 'staff') {
+      return [
+        { id: 'reports', label: 'Rescue Dispatch' },
+        { id: 'animals', label: 'Shelter & Sanctuary' },
+        { id: 'adoptions', label: 'Adoption Screening' },
+        { id: 'audit', label: 'Audit Logs' },
+      ];
+    }
+    return [
+      { id: 'reports', label: 'Rescue Dispatch' },
+      { id: 'animals', label: 'Shelter & Sanctuary' },
+      { id: 'adoptions', label: 'Adoption Screening' },
+      { id: 'roles', label: 'Role Hierarchy' },
+      { id: 'privacy', label: 'Privacy & Governance' },
+      { id: 'audit', label: 'Audit Logs' },
+    ];
+  }, [opsRole]);
+
+  useEffect(() => {
+    if (allowedTabs.length > 0 && !allowedTabs.some((t) => t.id === tab)) {
+      setTab(allowedTabs[0].id);
+    }
+  }, [allowedTabs, tab]);
+
+  const showNotice = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3200);
+  };
 
   const playChime = () => {
     const ctx = audioCtxRef.current;
@@ -128,7 +245,7 @@ export default function AdminConsolePage() {
       osc.frequency.value = freq;
       osc.connect(gain);
       gain.connect(ctx.destination);
-      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.setValueAtTime(0.18, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
       osc.start(start);
       osc.stop(start + 0.25);
@@ -137,7 +254,9 @@ export default function AdminConsolePage() {
 
   const toggleSound = () => {
     if (!soundOn) {
-      const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       audioCtxRef.current = audioCtxRef.current || new AudioCtor();
       audioCtxRef.current.resume();
       playChime();
@@ -159,83 +278,159 @@ export default function AdminConsolePage() {
     return () => unsub();
   }, []);
 
-  // Sync public stats counter whenever live admin collections update
-  const syncPublicStats = async (
-    nextReports: ReportRecord[],
-    nextAnimals: AnimalRecord[],
-  ) => {
-    if (!isAdminGoogle) return;
-    const rescuedCount = nextReports.filter((r) => r.status === 'rescued' || r.status === 'closed').length;
-    const adoptedCount = nextAnimals.filter((a) => a.status === 'adopted').length;
-    const availableCount = nextAnimals.filter((a) => a.status === 'available').length;
+  useEffect(() => {
+    if (!googleUser || !googleUser.emailVerified) {
+      setStaffRoleDoc(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'staff_roles', googleUser.uid),
+      (snap) => {
+        setStaffRoleDoc(snap.exists() ? (snap.data() as StaffRoleRecord) : null);
+      },
+      () => setStaffRoleDoc(null),
+    );
+    return () => unsub();
+  }, [googleUser?.uid, googleUser?.emailVerified]);
+
+  const syncPublicStats = async (nextReports: ReportRecord[], nextAnimals: AnimalRecord[]) => {
+    if (!isStaffOrAdmin) return;
+    const activeReportsCount = nextReports.filter(
+      (r) => r.status === 'new' || r.status === 'verified' || r.status === 'dispatched',
+    ).length;
+    const rescuedCount = nextReports.filter(
+      (r) => r.status === 'rescued' || r.status === 'closed',
+    ).length;
+    const adoptedCount = nextAnimals.filter((a) => a.careStage === 'adopted').length;
+    const availableCount = nextAnimals.filter((a) => a.careStage === 'available').length;
+    const sanctuaryCount = nextAnimals.filter((a) => a.careStage === 'sanctuary').length;
+
     try {
       await setDoc(doc(db, 'stats', 'public'), {
         rescuedCount,
         adoptedCount,
         availableCount,
+        sanctuaryCount,
+        activeReportsCount,
         updatedAt: serverTimestamp(),
       });
     } catch {
-      // ignore if concurrent update
+      // Ignore concurrent update race
     }
   };
 
-  // Real-time Firestore listeners once unlocked
+  // Real-Time Firestore Streams gated strictly by verified opsRole
   useEffect(() => {
-    if (!authReady || !unlocked) return;
+    if (!unlocked || !opsRole) return;
+    const unsubs: (() => void)[] = [];
 
-    const qReports = query(collection(db, 'reports'), orderBy('createdAt', 'desc'), limit(100));
-    const unsubReports = onSnapshot(
-      qReports,
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReportRecord, 'id'>) }));
-        if (initialLoadRef.current.reports && list.length > prevCountsRef.current.reports) {
-          setToast('New stray animal report received');
-          if (soundRef.current) playChime();
-          setTimeout(() => setToast(''), 5000);
-        }
-        initialLoadRef.current.reports = true;
-        prevCountsRef.current.reports = list.length;
-        setReports(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'reports'),
+    // All ops members (staff, vet, super_admin) read animals and audit_logs
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'animals'), orderBy('createdAt', 'desc')),
+        (snap) => {
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AnimalRecord, 'id'>),
+          }));
+          setAnimals(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'animals'),
+      ),
     );
 
-    const qAdoptions = query(collection(db, 'adoption_requests'), orderBy('createdAt', 'desc'), limit(100));
-    const unsubAdoptions = onSnapshot(
-      qAdoptions,
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdoptionRecord, 'id'>) }));
-        if (initialLoadRef.current.adoptions && list.length > prevCountsRef.current.adoptions) {
-          setToast('New adoption application received');
-          if (soundRef.current) playChime();
-          setTimeout(() => setToast(''), 5000);
-        }
-        initialLoadRef.current.adoptions = true;
-        prevCountsRef.current.adoptions = list.length;
-        setAdoptions(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'adoption_requests'),
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(80)),
+        (snap) => {
+          setAuditLogs(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<AuditLogRecord, 'id'>),
+            })),
+          );
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'audit_logs'),
+      ),
     );
 
-    const qAnimals = query(collection(db, 'animals'), orderBy('createdAt', 'desc'), limit(100));
-    const unsubAnimals = onSnapshot(
-      qAnimals,
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnimalRecord, 'id'>) }));
-        setAnimals(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'animals'),
-    );
+    if (isStaffOrAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'reports'), orderBy('createdAt', 'desc'), limit(80)),
+          (snap) => {
+            const list = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ReportRecord, 'id'>),
+            }));
+            if (initialReportsLoadedRef.current && list.length > prevReportCountRef.current) {
+              if (soundRef.current) playChime();
+            }
+            initialReportsLoadedRef.current = true;
+            prevReportCountRef.current = list.length;
+            setReports(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'reports'),
+        ),
+      );
 
-    return () => {
-      unsubReports();
-      unsubAdoptions();
-      unsubAnimals();
-    };
-  }, [authReady, unlocked]);
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'adoption_requests'), orderBy('createdAt', 'desc'), limit(80)),
+          (snap) => {
+            setAdoptions(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<AdoptionRecord, 'id'>),
+              })),
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'adoption_requests'),
+        ),
+      );
+    }
 
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    if (isSuperAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'staff_roles'), orderBy('updatedAt', 'desc')),
+          (snap) => {
+            setStaffRoles(snap.docs.map((d) => d.data() as StaffRoleRecord));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_roles'),
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(60)),
+          (snap) => {
+            setRegisteredUsers(snap.docs.map((d) => d.data() as UserProfile));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'users'),
+        ),
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'privacy_requests'), orderBy('createdAt', 'desc'), limit(50)),
+          (snap) => {
+            setPrivacyRequests(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<PrivacyRequestRecord, 'id'>),
+              })),
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'privacy_requests'),
+        ),
+      );
+    }
+
+    return () => unsubs.forEach((u) => u());
+  }, [unlocked, opsRole, isStaffOrAdmin, isSuperAdmin]);
+
+  const handlePasswordUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
     setAuthBusy(true);
@@ -247,130 +442,155 @@ export default function AdminConsolePage() {
       });
       const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
       if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Authentication failed.');
-      } else {
-        setBearerToken(data.token);
-        setNeedsSetup(false);
-        setPassword('');
+        setAuthError(data.error || 'Unable to verify console passcode.');
+        return;
       }
+      setBearerToken(data.token);
+      setNeedsSetup(false);
+      setPassword('');
     } catch {
-      setAuthError('Could not reach verification endpoint.');
+      setAuthError('Network error while verifying passcode.');
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const handleGoogleAdminSignIn = async () => {
-    setAuthError('');
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
-        setAuthError(`Signed in as ${cred.user.email}. Only ${ADMIN_EMAIL} is authorized for admin writes.`);
-      }
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
-    }
-  };
+  // --- Mutations ---
 
-  const handleReportStatus = async (report: ReportRecord, nextStatus: ReportStatus) => {
+  const handleAdvanceReport = async (r: ReportRecord, nextStatus: ReportStatus) => {
+    if (!googleUser || !opsRole) return;
+    const note = (reportNotesDraft[r.id] ?? r.staffNotes ?? '').trim().slice(0, 500);
     try {
       const batch = writeBatch(db);
-      batch.update(doc(db, 'reports', report.id), {
+      batch.update(doc(db, 'reports', r.id), {
         status: nextStatus,
+        assignedStaffEmail: (googleUser.email || '').slice(0, 120),
+        staffNotes: note,
         updatedAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'tracking', report.code), {
+      batch.update(doc(db, 'tracking', r.code), {
         status: nextStatus,
+        summaryNote: (note || REPORT_STATUS_META[nextStatus].description).slice(0, 200),
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
-      const updated = reports.map((r) => (r.id === report.id ? { ...r, status: nextStatus } : r));
-      await syncPublicStats(updated, animals);
+
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'staff',
+        actorRole: opsRole,
+        action: `report_${nextStatus}`,
+        targetType: 'report',
+        targetId: r.code,
+        summary: `Updated rescue case ${r.code} (${r.species}) to ${nextStatus}.`,
+      });
+
+      const updatedReports = reports.map((item) =>
+        item.id === r.id ? { ...item, status: nextStatus } : item,
+      );
+      await syncPublicStats(updatedReports, animals);
+      showNotice(`Case ${r.code} updated to ${REPORT_STATUS_META[nextStatus].label}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `reports/${report.id}`);
+      handleFirestoreError(err, OperationType.UPDATE, `reports/${r.id}`);
     }
   };
 
-  const handleAdoptionStatus = async (req: AdoptionRecord, nextStatus: AdoptionStatus) => {
+  const handleDeleteReport = async (r: ReportRecord) => {
+    if (!isSuperAdmin || !googleUser || !opsRole) return;
+    try {
+      await deleteDoc(doc(db, 'reports', r.id));
+      await deleteDoc(doc(db, 'tracking', r.code)).catch(() => {});
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'admin',
+        actorRole: opsRole,
+        action: 'report_deleted',
+        targetType: 'report',
+        targetId: r.code,
+        summary: `Deleted report ${r.code}.`,
+      });
+      showNotice(`Deleted report ${r.code}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `reports/${r.id}`);
+    }
+  };
+
+  const handleSeedStarterAnimals = async () => {
+    if (!isStaffOrAdmin || !googleUser || !opsRole) return;
     try {
       const batch = writeBatch(db);
-      batch.update(doc(db, 'adoption_requests', req.id), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'tracking', req.code), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
-      if (nextStatus === 'approved' && req.animalId) {
-        batch.update(doc(db, 'animals', req.animalId), {
-          status: 'adopted',
+      STARTER_ANIMALS.forEach((animal) => {
+        const ref = doc(collection(db, 'animals'));
+        batch.set(ref, {
+          ...animal,
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      }
+      });
       await batch.commit();
-      const updatedAnimals =
-        nextStatus === 'approved'
-          ? animals.map((a) => (a.id === req.animalId ? { ...a, status: 'adopted' as AnimalStatus } : a))
-          : animals;
-      await syncPublicStats(reports, updatedAnimals);
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'staff',
+        actorRole: opsRole,
+        action: 'animals_seeded',
+        targetType: 'animal',
+        targetId: 'starter_pack',
+        summary: `Initialized ${STARTER_ANIMALS.length} starter shelter & sanctuary records.`,
+      });
+      showNotice('Starter shelter & sanctuary registry added.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `adoption_requests/${req.id}`);
+      handleFirestoreError(err, OperationType.WRITE, 'animals');
     }
   };
 
   const handleAddAnimal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!animalName.trim()) return;
+    if (!isStaffOrAdmin || !googleUser || !opsRole) return;
+    if (animalName.trim().length < 1) return;
+
     setSavingAnimal(true);
     try {
-      const uploadedPhoto = await resizeImage(animalPhotoFile, 720);
-      const finalPhoto = uploadedPhoto || animalPhotoUrl.trim();
-      const ageNum = Math.max(0, Number(animalAgeNum) || 1);
-      const unitLabel = ageNum === 1 ? animalAgeUnit.replace(/s$/, '') : animalAgeUnit;
-
-      const docRef = await addDoc(collection(db, 'animals'), {
-        name: capitalizeWords(animalName).slice(0, 80),
-        species: capitalizeWords(animalSpecies || 'Dog').slice(0, 40),
-        age: `${ageNum} ${unitLabel}`.slice(0, 40),
+      const photo = await resizeImage(animalPhotoFile, 720);
+      const ref = doc(collection(db, 'animals'));
+      await setDoc(ref, {
+        name: animalName.trim().slice(0, 80),
+        species: animalSpecies.slice(0, 40),
+        breedOrType: animalBreed.trim().slice(0, 60),
+        age: (animalAge.trim() || '1 year').slice(0, 40),
         sex: animalSex,
-        description: animalDesc.trim().slice(0, 1000),
-        photo: finalPhoto.slice(0, 400000),
-        status: 'available',
-        vaccinated,
-        rabiesVaccinated,
-        spayedNeutered,
-        medicalNotes: medicalNotes.trim().slice(0, 500),
+        careStage: animalCareStage,
+        intakeDate: new Date().toISOString().slice(0, 10),
+        rescueCode: animalRescueCode.trim().toUpperCase().slice(0, 20),
+        description: animalDesc.trim().slice(0, 1200),
+        photo,
+        vaccinated: animalVaccinated,
+        rabiesVaccinated: animalRabies,
+        rabiesDate: animalRabiesDate.trim().slice(0, 40),
+        dewormed: animalDewormed,
+        spayedNeutered: animalSpayed,
+        quarantineStatus: animalQuarantine,
+        biteHistory: animalBiteHistory,
+        medicalNotes: animalMedNotes.trim().slice(0, 800),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      const nextAnimals: AnimalRecord[] = [
-        {
-          id: docRef.id,
-          name: capitalizeWords(animalName),
-          species: capitalizeWords(animalSpecies || 'Dog'),
-          age: `${ageNum} ${unitLabel}`,
-          sex: animalSex,
-          description: animalDesc.trim(),
-          photo: finalPhoto,
-          status: 'available',
-          vaccinated,
-          rabiesVaccinated,
-          spayedNeutered,
-          medicalNotes: medicalNotes.trim(),
-        },
-        ...animals,
-      ];
-      await syncPublicStats(reports, nextAnimals);
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'staff',
+        actorRole: opsRole,
+        action: 'animal_intake_created',
+        targetType: 'animal',
+        targetId: ref.id,
+        summary: `Registered ${animalName.trim()} (${animalSpecies}) in stage ${animalCareStage}.`,
+      });
 
       setAnimalName('');
+      setAnimalRescueCode('');
       setAnimalDesc('');
-      setAnimalPhotoUrl('');
+      setAnimalMedNotes('');
       setAnimalPhotoFile(null);
-      setMedicalNotes('');
-      setToast('Animal added and synced live to the public catalog');
-      setTimeout(() => setToast(''), 4000);
+      showNotice('Animal intake record created.');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'animals');
     } finally {
@@ -378,712 +598,1420 @@ export default function AdminConsolePage() {
     }
   };
 
-  const handleSeedStarterAnimals = async () => {
-    setSavingAnimal(true);
+  const handleCareStageChange = async (animal: AnimalRecord, nextStage: CareStage) => {
+    if (!isStaffOrAdmin || !googleUser || !opsRole) return;
+    try {
+      await updateDoc(doc(db, 'animals', animal.id), {
+        careStage: nextStage,
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'staff',
+        actorRole: opsRole,
+        action: 'animal_stage_updated',
+        targetType: 'animal',
+        targetId: animal.id,
+        summary: `Moved ${animal.name} to ${CARE_STAGE_META[nextStage].label}.`,
+      });
+      const updated = animals.map((a) => (a.id === animal.id ? { ...a, careStage: nextStage } : a));
+      await syncPublicStats(reports, updated);
+      showNotice(`${animal.name} updated to ${CARE_STAGE_META[nextStage].label}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `animals/${animal.id}`);
+    }
+  };
+
+  const openVetEditor = (animal: AnimalRecord) => {
+    setEditingVetAnimalId(animal.id);
+    setVetDraft({
+      vaccinated: Boolean(animal.vaccinated),
+      rabiesVaccinated: Boolean(animal.rabiesVaccinated),
+      rabiesDate: animal.rabiesDate || '',
+      dewormed: Boolean(animal.dewormed),
+      spayedNeutered: Boolean(animal.spayedNeutered),
+      quarantineStatus: animal.quarantineStatus || 'cleared',
+      biteHistory: animal.biteHistory || 'none',
+      medicalNotes: animal.medicalNotes || '',
+    });
+  };
+
+  const handleSaveVetMedical = async (animal: AnimalRecord) => {
+    if (!vetDraft || !googleUser || !opsRole) return;
+    try {
+      // Strictly restricted to the 8 medical/rabies compliance fields permitted for Veterinarians
+      await updateDoc(doc(db, 'animals', animal.id), {
+        vaccinated: vetDraft.vaccinated,
+        rabiesVaccinated: vetDraft.rabiesVaccinated,
+        rabiesDate: vetDraft.rabiesDate.trim().slice(0, 40),
+        dewormed: vetDraft.dewormed,
+        spayedNeutered: vetDraft.spayedNeutered,
+        quarantineStatus: vetDraft.quarantineStatus,
+        biteHistory: vetDraft.biteHistory,
+        medicalNotes: vetDraft.medicalNotes.trim().slice(0, 800),
+        updatedAt: serverTimestamp(),
+      });
+
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'vet',
+        actorRole: opsRole,
+        action: 'animal_medical_updated',
+        targetType: 'animal',
+        targetId: animal.id,
+        summary: `Updated veterinary & RA 9482 rabies records for ${animal.name} (Quarantine: ${vetDraft.quarantineStatus}).`,
+      });
+
+      setEditingVetAnimalId(null);
+      setVetDraft(null);
+      showNotice(`Medical & rabies compliance saved for ${animal.name}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `animals/${animal.id}`);
+    }
+  };
+
+  const handleDeleteAnimal = async (animal: AnimalRecord) => {
+    if (!isSuperAdmin || !googleUser || !opsRole) return;
+    try {
+      await deleteDoc(doc(db, 'animals', animal.id));
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'admin',
+        actorRole: opsRole,
+        action: 'animal_deleted',
+        targetType: 'animal',
+        targetId: animal.id,
+        summary: `Removed ${animal.name} from animal registry.`,
+      });
+      showNotice(`Removed ${animal.name}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `animals/${animal.id}`);
+    }
+  };
+
+  const handleUpdateAdoption = async (req: AdoptionRecord, nextStatus: AdoptionStatus) => {
+    if (!googleUser || !opsRole) return;
+    if ((nextStatus === 'approved' || nextStatus === 'rejected') && !isSuperAdmin) return;
+
+    const note = (adoptionNotesDraft[req.id] ?? req.reviewNotes ?? '').trim().slice(0, 500);
     try {
       const batch = writeBatch(db);
-      const added: AnimalRecord[] = [];
-      for (const sample of STARTER_ANIMALS) {
-        const ref = doc(collection(db, 'animals'));
-        batch.set(ref, {
-          ...sample,
+      batch.update(doc(db, 'adoption_requests', req.id), {
+        status: nextStatus,
+        reviewNotes: note,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'tracking', req.code), {
+        status: nextStatus,
+        summaryNote: (note || ADOPTION_STATUS_META[nextStatus].description).slice(0, 200),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (nextStatus === 'screening') {
+        batch.update(doc(db, 'animals', req.animalId), {
+          careStage: 'pending_adoption',
+          updatedAt: serverTimestamp(),
+        });
+      } else if (nextStatus === 'approved') {
+        batch.update(doc(db, 'animals', req.animalId), {
+          careStage: 'adopted',
+          updatedAt: serverTimestamp(),
+        });
+      } else if (nextStatus === 'rejected') {
+        batch.update(doc(db, 'animals', req.animalId), {
+          careStage: 'available',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || 'staff',
+        actorRole: opsRole,
+        action: `adoption_${nextStatus}`,
+        targetType: 'adoption',
+        targetId: req.code,
+        summary: `Updated adoption screening ${req.code} (${req.animalName}) to ${nextStatus}.`,
+      });
+
+      showNotice(`Application ${req.code} marked ${ADOPTION_STATUS_META[nextStatus].label}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `adoption_requests/${req.id}`);
+    }
+  };
+
+  const handleAssignRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || !googleUser || !opsRole) return;
+    const cleanUid = roleUid.trim();
+    const cleanEmail = roleEmail.trim();
+    const cleanName = roleDisplayName.trim();
+    if (!cleanUid || !cleanEmail || !cleanName) return;
+
+    setSavingRole(true);
+    try {
+      const existing = staffRoles.find((r) => r.uid === cleanUid);
+      if (!existing) {
+        await setDoc(doc(db, 'staff_roles', cleanUid), {
+          uid: cleanUid,
+          email: cleanEmail.slice(0, 120),
+          displayName: cleanName.slice(0, 80),
+          role: roleValue,
+          department: roleDepartment.trim().slice(0, 80) || 'Operations',
+          active: roleActive,
+          assignedBy: (googleUser.email || SUPER_ADMIN_EMAIL).slice(0, 120),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        added.push({ id: ref.id, ...sample });
+      } else {
+        await updateDoc(doc(db, 'staff_roles', cleanUid), {
+          displayName: cleanName.slice(0, 80),
+          role: roleValue,
+          department: roleDepartment.trim().slice(0, 80) || 'Operations',
+          active: roleActive,
+          assignedBy: (googleUser.email || SUPER_ADMIN_EMAIL).slice(0, 120),
+          updatedAt: serverTimestamp(),
+        });
       }
-      await batch.commit();
-      await syncPublicStats(reports, [...added, ...animals]);
-      setToast('3 starter animals added and synced live');
-      setTimeout(() => setToast(''), 4000);
+
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || SUPER_ADMIN_EMAIL,
+        actorRole: opsRole,
+        action: 'staff_role_saved',
+        targetType: 'staff_role',
+        targetId: cleanUid,
+        summary: `Assigned ${OPS_ROLE_LABELS[roleValue]} (${roleActive ? 'Active' : 'Suspended'}) to ${cleanEmail}.`,
+      });
+
+      setRoleUid('');
+      setRoleEmail('');
+      setRoleDisplayName('');
+      showNotice(`Role updated for ${cleanName}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'animals');
+      handleFirestoreError(err, OperationType.WRITE, `staff_roles/${cleanUid}`);
     } finally {
-      setSavingAnimal(false);
+      setSavingRole(false);
     }
   };
 
-  const handleAnimalUpdate = async (id: string, patch: Partial<AnimalRecord>) => {
+  const handleToggleRoleActive = async (item: StaffRoleRecord) => {
+    if (!isSuperAdmin || !googleUser || !opsRole) return;
     try {
-      await updateDoc(doc(db, 'animals', id), {
-        ...patch,
+      await updateDoc(doc(db, 'staff_roles', item.uid), {
+        active: !item.active,
+        assignedBy: (googleUser.email || SUPER_ADMIN_EMAIL).slice(0, 120),
         updatedAt: serverTimestamp(),
       });
-      const updated = animals.map((a) => (a.id === id ? { ...a, ...patch } : a));
-      await syncPublicStats(reports, updated);
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || SUPER_ADMIN_EMAIL,
+        actorRole: opsRole,
+        action: 'staff_role_toggled',
+        targetType: 'staff_role',
+        targetId: item.uid,
+        summary: `${!item.active ? 'Activated' : 'Suspended'} ${OPS_ROLE_LABELS[item.role]} access for ${item.email}.`,
+      });
+      showNotice(`${item.displayName} is now ${!item.active ? 'active' : 'suspended'}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `animals/${id}`);
+      handleFirestoreError(err, OperationType.UPDATE, `staff_roles/${item.uid}`);
     }
   };
 
-  const handleDeleteAnimal = async (id: string) => {
+  const handleResolvePrivacy = async (
+    req: PrivacyRequestRecord,
+    nextStatus: PrivacyRequestStatus,
+  ) => {
+    if (!isSuperAdmin || !googleUser || !opsRole) return;
+    const note = (privacyNotesDraft[req.id] ?? req.resolutionNote ?? '').trim().slice(0, 500);
     try {
-      await deleteDoc(doc(db, 'animals', id));
-      const updated = animals.filter((a) => a.id !== id);
-      await syncPublicStats(reports, updated);
+      await updateDoc(doc(db, 'privacy_requests', req.id), {
+        status: nextStatus,
+        resolutionNote: note,
+        updatedAt: serverTimestamp(),
+      });
+      await writeAuditLog({
+        actorUid: googleUser.uid,
+        actorEmail: googleUser.email || SUPER_ADMIN_EMAIL,
+        actorRole: opsRole,
+        action: `privacy_${nextStatus}`,
+        targetType: 'privacy_request',
+        targetId: req.id,
+        summary: `Updated RA 10173 ${req.requestType} request for ${req.accountEmail} to ${nextStatus}.`,
+      });
+      showNotice(`Privacy request marked ${nextStatus.replace('_', ' ')}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `animals/${id}`);
+      handleFirestoreError(err, OperationType.UPDATE, `privacy_requests/${req.id}`);
     }
   };
 
-  // Sign-In Screen
-  if (!unlocked) {
+  // --- Gate Render ---
+  if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#f6f3fa] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-violet-200 rounded-2xl p-8 shadow-xs space-y-6 animate-fade-up">
-          <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-violet-800">
-              <Lock className="w-4 h-4" />
-              Pawhaven Operations
-            </div>
-            <h1 className="text-2xl font-bold text-zinc-950 mt-1">Staff Admin Sign In</h1>
-            <p className="text-sm text-zinc-700 mt-1">
-              Verify both your staff password and authorized Google admin account to manage live shelter records.
-            </p>
-          </div>
-
-          {/* Step 1: Server Passcode with Visibility Toggle */}
-          <form onSubmit={handlePasswordSubmit} className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-zinc-800">
-                1. {needsSetup ? 'Set Initial Admin Password (8+ chars)' : 'Admin Password'}
-              </label>
-              {bearerToken && (
-                <span className="text-xs font-semibold text-violet-800">Verified</span>
-              )}
-            </div>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={bearerToken ? 'Password verified' : 'Enter staff password'}
-                disabled={Boolean(bearerToken)}
-                required={!bearerToken}
-                className="w-full pl-3.5 pr-11 py-2.5 text-sm border border-zinc-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700 disabled:bg-zinc-50"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((s) => !s)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md cursor-pointer"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            {!bearerToken && (
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="w-full py-2.5 bg-[#22133B] hover:bg-[#311C54] text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                {authBusy ? 'Verifying...' : needsSetup ? 'Claim Admin Password' : 'Verify Password'}
-              </button>
-            )}
-          </form>
-
-          {/* Step 2: Authorized Google Account */}
-          <div className="pt-4 border-t border-violet-100 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-800">2. Google Admin Account</span>
-              {isAdminGoogle && (
-                <span className="text-xs font-semibold text-violet-800">Connected</span>
-              )}
-            </div>
-            {isAdminGoogle ? (
-              <div className="p-3 bg-violet-50 border border-violet-200 rounded-lg text-xs text-violet-950 flex items-center justify-between gap-2">
-                <span className="truncate font-medium">{googleUser?.email}</span>
-                <ShieldCheck className="w-4 h-4 text-violet-800 shrink-0" />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleGoogleAdminSignIn}
-                className="w-full py-2.5 px-4 bg-violet-800 hover:bg-violet-900 text-white text-sm font-medium rounded-lg transition-colors cursor-pointer"
-              >
-                Sign in with Admin Google ({ADMIN_EMAIL})
-              </button>
-            )}
-          </div>
-
-          {authError && <p className="text-xs text-red-600 font-medium">{authError}</p>}
-
-          <div className="pt-2 text-center">
-            <Link href="/" className="text-xs text-zinc-600 hover:text-zinc-950">
-              Return to Public Site
-            </Link>
-          </div>
-        </div>
+      <div className="min-h-screen bg-[#FAF8F4] flex items-center justify-center p-6 text-sm text-stone-600">
+        Verifying operations credentials...
       </div>
     );
   }
 
-  const newReportsCount = reports.filter((r) => r.status === 'new').length;
-  const pendingAdoptionsCount = adoptions.filter((a) => a.status === 'pending').length;
-  const availableAnimalsCount = animals.filter((a) => a.status === 'available').length;
-  const rescuedCount = reports.filter((r) => r.status === 'rescued' || r.status === 'closed').length;
-  const adoptedCount = animals.filter((a) => a.status === 'adopted').length;
+  if (!unlocked) {
+    return (
+      <main className="min-h-screen bg-linear-to-b from-[#EAF1EB] via-[#F3F6F2] to-[#FAF8F4] text-[#23332C] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white text-[#23332C] rounded-2xl border border-[#DCE4DC] p-7 sm:p-8 shadow-lg space-y-6">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+              Role-Gated Operations Portal
+            </span>
+            <Link href="/" className="text-xs font-semibold text-stone-600 hover:text-[#23332C]">
+              Return to Public Site
+            </Link>
+          </div>
 
-  const visibleReports =
-    reportFilter === 'all' ? reports : reports.filter((r) => r.status === reportFilter);
-  const visibleAdoptions =
-    adoptionFilter === 'all' ? adoptions : adoptions.filter((a) => a.status === adoptionFilter);
-
-  return (
-    <div className="min-h-screen bg-[#f6f3fa] flex flex-col lg:flex-row">
-      {/* Sidebar */}
-      <aside className="w-full lg:w-64 bg-[#1E1035] text-violet-100 p-5 flex flex-col gap-6 shrink-0">
-        <div>
-          <div className="text-lg font-bold tracking-tight text-white">Pawhaven</div>
-          <div className="text-xs text-violet-300 mt-0.5 truncate">{googleUser?.email}</div>
-        </div>
-
-        <nav className="flex lg:flex-col gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setTab('reports')}
-            className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'reports' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
-            }`}
-          >
-            <span>Rescue Reports</span>
-            <span className="font-mono text-xs tabular-nums">{newReportsCount}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('adoptions')}
-            className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'adoptions' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
-            }`}
-          >
-            <span>Adoption Queue</span>
-            <span className="font-mono text-xs tabular-nums">{pendingAdoptionsCount}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('animals')}
-            className={`px-3.5 py-2.5 text-sm font-medium rounded-lg text-left flex items-center justify-between gap-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              tab === 'animals' ? 'bg-violet-700 text-white' : 'text-violet-200 hover:bg-violet-900/70'
-            }`}
-          >
-            <span>Shelter Animals</span>
-            <span className="font-mono text-xs tabular-nums">{animals.length}</span>
-          </button>
-        </nav>
-
-        <div className="lg:mt-auto flex lg:flex-col gap-2">
-          <button
-            type="button"
-            onClick={toggleSound}
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium bg-violet-950 hover:bg-violet-900 text-violet-100 rounded-lg transition-colors cursor-pointer"
-          >
-            {soundOn ? <Volume2 className="w-4 h-4 text-amber-300" /> : <VolumeX className="w-4 h-4" />}
-            {soundOn ? 'Alert Chime On' : 'Enable Alert Chime'}
-          </button>
-          <Link
-            href="/"
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-violet-200 hover:text-white border border-violet-800 rounded-lg transition-colors"
-          >
-            View Public Site
-          </Link>
-          <button
-            type="button"
-            onClick={async () => {
-              setBearerToken('');
-              await signOut(auth);
-            }}
-            className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-violet-200 hover:text-red-300 rounded-lg transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign Out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 p-5 sm:p-8 max-w-6xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-stone-200">
           <div>
-            <h1 className="text-2xl font-bold text-stone-900">
-              {tab === 'reports'
-                ? 'Stray Rescue Reports'
-                : tab === 'adoptions'
-                  ? 'Adoption Screening Queue'
-                  : 'Shelter Animals & Medical Care'}
+            <h1 className="text-2xl font-semibold text-[#23332C]">
+              Pawhaven Operations Console
             </h1>
-            <p className="text-xs text-stone-500 mt-1">
-              Live cloud sync is active. Updates appear immediately for visitors.
+            <p className="text-sm text-stone-600 mt-1">
+              Access is restricted by verified Google identity, role hierarchy (Super Admin,
+              Shelter Staff, Partner Vet), and console passcode.
             </p>
           </div>
 
-          {(tab === 'reports' || tab === 'adoptions') && (
-            <button
-              type="button"
-              onClick={() =>
-                exportCsv(
-                  (tab === 'reports' ? reports : adoptions) as unknown as Record<string, unknown>[],
-                  `pawhaven-${tab}`,
-                )
-              }
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-white border border-stone-300 hover:bg-stone-50 text-stone-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export CSV
-            </button>
+          {/* Step 1: Google Verification + Role Check */}
+          <div className="p-4 rounded-xl bg-[#FAF8F4] border border-stone-200 space-y-3">
+            <div className="text-xs font-semibold text-[#23332C]">
+              01. Verified Google Identity &amp; Role
+            </div>
+
+            {!googleUser ? (
+              <button
+                type="button"
+                onClick={() => signInWithPopup(auth, googleProvider)}
+                className="w-full px-4 py-2.5 bg-[#3E6F58] hover:bg-[#315946] text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Sign In with Authorized Google Account
+              </button>
+            ) : opsRole ? (
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#3E6F58] flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>{OPS_ROLE_LABELS[opsRole]} Verified</span>
+                  </div>
+                  <div className="text-xs text-stone-600 truncate mt-0.5">{googleUser.email}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => signOut(auth)}
+                  className="text-xs font-semibold text-stone-600 hover:text-red-700 cursor-pointer"
+                >
+                  Switch
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs text-stone-700">
+                <p className="text-red-700 font-semibold">
+                  No active Staff, Vet, or Super Admin role assigned to {googleUser.email}.
+                </p>
+                <p>
+                  Share your UID below with the Super Admin to receive an operational role
+                  assignment:
+                </p>
+                <div className="font-mono text-[11px] bg-white border border-stone-300 rounded px-2.5 py-1.5 break-all select-all">
+                  {googleUser.uid}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => signOut(auth)}
+                  className="text-xs font-semibold text-[#3E6F58] hover:underline cursor-pointer"
+                >
+                  Sign out and switch account
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Step 2: Console Passcode */}
+          {opsRole && (
+            <form onSubmit={handlePasswordUnlock} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#23332C] mb-1">
+                  02. {needsSetup ? 'Set Initial Console Passcode (8+ chars)' : 'Console Passcode'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={needsSetup ? 'Create 8+ character passcode' : 'Enter passcode'}
+                    required
+                    className="w-full pl-3 pr-10 py-2.5 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3E6F58]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-500 hover:text-[#23332C] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {authError && <p className="text-xs text-red-700 font-semibold">{authError}</p>}
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#23332C] hover:bg-[#1E352D] text-white text-sm font-semibold rounded-lg disabled:opacity-60 cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+                {authBusy
+                  ? 'Verifying...'
+                  : needsSetup
+                    ? 'Claim Console & Unlock'
+                    : 'Unlock Operations Console'}
+              </button>
+            </form>
           )}
         </div>
+      </main>
+    );
+  }
 
-        {/* KPI Strip */}
-        <div className="mt-6 grid grid-cols-2 sm:grid-cols-5 gap-4">
-          {[
-            ['New Reports', newReportsCount],
-            ['Pending Adoptions', pendingAdoptionsCount],
-            ['Pets Ready for Home', availableAnimalsCount],
-            ['Rescued Cases', rescuedCount],
-            ['Adopted Permanently', adoptedCount],
-          ].map(([label, val]) => (
-            <div key={String(label)} className="bg-white border border-stone-200 rounded-xl p-4">
-              <div className="text-2xl font-bold text-stone-900 tabular-nums">{val}</div>
-              <div className="text-xs text-stone-500 mt-0.5">{label}</div>
+  const filteredReports =
+    reportFilter === 'all' ? reports : reports.filter((r) => r.status === reportFilter);
+  const filteredAdoptions =
+    adoptionFilter === 'all' ? adoptions : adoptions.filter((a) => a.status === adoptionFilter);
+
+  return (
+    <div className="min-h-screen bg-[#FAF8F4] text-[#23332C]">
+      {/* Operations Top Header */}
+      <header className="sticky top-0 z-30 bg-[#FAF8F4]/95 backdrop-blur-md text-[#23332C] border-b border-[#E3E1DA]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/" className="font-display text-lg font-bold tracking-tight text-[#23332C]">
+              Pawhaven
+            </Link>
+            <span className="text-[#9AA8A0]">/</span>
+            <span className="text-xs sm:text-sm font-semibold text-[#3E6F58] truncate">
+              {opsRole ? OPS_ROLE_LABELS[opsRole] : 'Operations'} Console
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isStaffOrAdmin && (
+              <button
+                type="button"
+                onClick={toggleSound}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  soundOn
+                    ? 'bg-[#EEF5F0] border-[#B6D0BF] text-[#2E5945]'
+                    : 'bg-white border-[#D4D2CA] text-[#54625B] hover:bg-[#F3F1EB]'
+                }`}
+              >
+                {soundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{soundOn ? 'Alert Sound On' : 'Sound Off'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => syncPublicStats(reports, animals).then(() => showNotice('Public counters synced.'))}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-[#F3F1EB] border border-[#D4D2CA] text-[#23332C] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#3E6F58]" />
+              <span>Sync Stats</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBearerToken('');
+                void signOut(auth);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#3E6F58] hover:bg-[#315946] text-white cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Lock</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Role & Live Operations Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+          {isStaffOrAdmin && (
+            <>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <div className="text-xs text-stone-500">New / Triage Queue</div>
+                <div className="text-2xl font-semibold font-mono text-[#23332C] tabular-nums mt-1">
+                  {reports.filter((r) => r.status === 'new' || r.status === 'verified').length}
+                </div>
+              </div>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <div className="text-xs text-stone-500">Teams Dispatched</div>
+                <div className="text-2xl font-semibold font-mono text-[#3E6F58] tabular-nums mt-1">
+                  {reports.filter((r) => r.status === 'dispatched').length}
+                </div>
+              </div>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <div className="text-xs text-stone-500">Pending Adoptions</div>
+                <div className="text-2xl font-semibold font-mono text-[#23332C] tabular-nums mt-1">
+                  {adoptions.filter((a) => a.status === 'pending' || a.status === 'screening').length}
+                </div>
+              </div>
+            </>
+          )}
+          <div className="bg-white border border-stone-200 rounded-xl p-4">
+            <div className="text-xs text-stone-500">Shelter &amp; Sanctuary</div>
+            <div className="text-2xl font-semibold font-mono text-[#23332C] tabular-nums mt-1">
+              {animals.length}
             </div>
+          </div>
+          <div className="bg-white border border-stone-200 rounded-xl p-4">
+            <div className="text-xs text-stone-500">Active Role Scope</div>
+            <div className="text-sm font-semibold text-[#3E6F58] mt-2">
+              {opsRole ? OPS_ROLE_LABELS[opsRole] : 'Unassigned'}
+            </div>
+          </div>
+        </div>
+
+        {/* Role-Filtered Tab Navigation */}
+        <div className="flex flex-wrap gap-2 border-b border-stone-200 pb-3">
+          {allowedTabs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+                tab === item.id
+                  ? 'bg-[#23332C] text-white'
+                  : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              {item.label}
+            </button>
           ))}
         </div>
 
-        {/* Reports Tab */}
-        {tab === 'reports' && (
-          <div className="mt-6 space-y-4">
-            <div className="flex items-center gap-1 flex-wrap">
-              {(['all', 'new', 'dispatched', 'rescued', 'closed'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setReportFilter(st)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer ${
-                    reportFilter === st
-                      ? 'bg-stone-900 text-white'
-                      : 'bg-white border border-stone-200 text-stone-600 hover:bg-stone-100'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+        {/* TAB 1: RESCUE DISPATCH */}
+        {tab === 'reports' && isStaffOrAdmin && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {(['all', 'new', 'verified', 'dispatched', 'rescued', 'closed'] as const).map(
+                  (f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setReportFilter(f)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
+                        reportFilter === f
+                          ? 'bg-[#3E6F58] border-[#3E6F58] text-white'
+                          : 'bg-white border-stone-300 text-stone-700'
+                      }`}
+                    >
+                      {f === 'all' ? 'All Cases' : REPORT_STATUS_META[f].label}
+                    </button>
+                  ),
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  exportCsv(reports as unknown as Record<string, unknown>[], 'pawhaven-reports')
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-stone-300 rounded-md hover:bg-stone-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export CSV
+              </button>
             </div>
 
-            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-              {visibleReports.length === 0 ? (
-                <div className="p-10 text-center text-sm text-stone-500">
-                  No rescue reports match this filter yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-stone-200">
-                  {visibleReports.map((r) => {
-                    const nextAct = NEXT_REPORT_ACTION[r.status];
-                    return (
-                      <div key={r.id} className="p-5 flex flex-col md:flex-row gap-5 items-start">
-                        {r.photo ? (
-                          <img
-                            src={r.photo}
-                            alt={`Report ${r.code}`}
-                            className="w-full md:w-28 h-28 object-cover rounded-lg border border-stone-200 shrink-0"
-                          />
-                        ) : null}
-
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                            <span className="font-mono font-semibold text-stone-900">{r.code}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {r.species} ({r.animalCount})
+            {filteredReports.length === 0 ? (
+              <div className="bg-white border border-stone-200 rounded-xl p-8 text-center text-sm text-stone-600">
+                No rescue reports in this queue.
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                {filteredReports.map((r) => {
+                  const action = NEXT_REPORT_ACTION[r.status];
+                  const urgencyMeta = URGENCY_META[r.urgency] || URGENCY_META.Standard;
+                  const statusMeta = REPORT_STATUS_META[r.status] || REPORT_STATUS_META.new;
+                  return (
+                    <div
+                      key={r.id}
+                      className="bg-white border border-stone-200 rounded-xl p-5 space-y-4 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono font-bold text-[#23332C] tabular-nums">
+                              {r.code}
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={
-                                r.urgency === 'Emergency'
-                                  ? 'text-red-700 font-semibold'
-                                  : 'text-stone-700 font-medium'
-                              }
-                            >
+                            <span className={`px-2 py-0.5 rounded border font-semibold ${urgencyMeta.accent}`}>
                               {r.urgency}
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{formatTimestamp(r.createdAt)}</span>
+                            <span className="font-semibold text-[#3E6F58]">{statusMeta.label}</span>
+                            <span className="text-stone-500 tabular-nums">
+                              {formatTimestamp(r.createdAt)}
+                            </span>
                           </div>
-                          <p className="text-sm text-stone-800">{r.description}</p>
-                          <div className="text-xs text-stone-600">
-                            Injured: {r.injured} · Still there: {r.stillThere} · Account:{' '}
-                            {r.accountEmail || r.accountType}
-                          </div>
-                          <div className="text-xs text-stone-700 pt-1">
-                            <span className="font-medium">Location:</span> {r.address}{' '}
-                            <a
-                              href={googleMapsLink(r)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-violet-800 hover:underline ml-2"
-                            >
-                              Open Map <ExternalLink className="w-3 h-3" />
-                            </a>
-                          </div>
-                          <div className="text-xs text-stone-600">
-                            <span className="font-medium">Contact:</span> {r.reporterName || 'Anonymous'} ·{' '}
-                            {r.contact}
-                          </div>
+                          <h3 className="text-base font-semibold text-[#23332C]">
+                            {r.species} ({r.animalCount}) · Injured: {r.injured} · Threat:{' '}
+                            {r.aggressiveOrThreat} · On-site: {r.stillThere}
+                          </h3>
                         </div>
 
-                        <div className="flex md:flex-col items-center md:items-end gap-2 shrink-0">
-                          <span className="text-xs font-semibold capitalize text-stone-800">
-                            Status: {r.status}
-                          </span>
-                          {nextAct && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={googleMapsLink(r)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-[#FAF8F4] border border-stone-300 rounded-md hover:bg-stone-100"
+                          >
+                            <span>Open Google Maps</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                          {action && (
                             <button
                               type="button"
-                              onClick={() => handleReportStatus(r, nextAct.next)}
-                              className="px-3.5 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                              onClick={() => handleAdvanceReport(r, action.next)}
+                              className="px-3.5 py-1.5 text-xs font-semibold bg-[#3E6F58] hover:bg-[#315946] text-white rounded-md cursor-pointer"
                             >
-                              {nextAct.label}
+                              {action.label}
+                            </button>
+                          )}
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteReport(r)}
+                              aria-label={`Delete report ${r.code}`}
+                              className="p-1.5 text-stone-500 hover:text-red-700 border border-stone-300 rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {/* Adoptions Tab */}
-        {tab === 'adoptions' && (
-          <div className="mt-6 space-y-4">
-            <div className="flex items-center gap-1 flex-wrap">
-              {(['all', 'pending', 'approved', 'rejected'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setAdoptionFilter(st)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize cursor-pointer ${
-                    adoptionFilter === st
-                      ? 'bg-[#22133B] text-white'
-                      : 'bg-white border border-stone-200 text-stone-600 hover:bg-violet-50'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
+                      <div className="grid md:grid-cols-12 gap-4 text-xs sm:text-sm">
+                        <div className="md:col-span-8 space-y-2">
+                          <p className="text-stone-800 leading-relaxed">{r.description}</p>
+                          <div className="text-xs text-stone-600 space-y-0.5">
+                            <div>
+                              <strong className="text-[#23332C]">Address:</strong> {r.address}
+                              {r.barangay ? ` (${r.barangay})` : ''}
+                            </div>
+                            <div>
+                              <strong className="text-[#23332C]">Reporter:</strong>{' '}
+                              {r.reporterName || r.accountName || 'Field Reporter'} ·{' '}
+                              <span className="font-mono">{r.contact}</span>
+                            </div>
+                          </div>
 
-            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-              {visibleAdoptions.length === 0 ? (
-                <div className="p-10 text-center text-sm text-stone-500">
-                  No adoption applications match this filter.
-                </div>
-              ) : (
-                <div className="divide-y divide-stone-200">
-                  {visibleAdoptions.map((req) => (
-                    <div key={req.id} className="p-5 flex flex-col md:flex-row justify-between gap-4">
-                      <div className="space-y-1.5 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                          <span className="font-mono font-semibold text-stone-900">{req.code}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-semibold text-violet-800">Adopt {req.animalName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{formatTimestamp(req.createdAt)}</span>
-                        </div>
-                        <div className="text-sm font-semibold text-stone-900">
-                          {req.applicantName} (Age {req.age}) · {req.contact}
-                        </div>
-                        <div className="text-xs text-stone-600">
-                          {req.city} · {req.housing} ({req.ownsOrRents}) · Household: {req.householdSize} · Yard:{' '}
-                          {req.hasYard} · Alone: {req.hoursAlone}
-                        </div>
-                        <p className="text-sm text-stone-700 pt-1">{req.reason}</p>
-                        <div className="text-xs text-stone-500">
-                          Screening window: {req.visitTime} · Account: {req.accountEmail || req.accountType}
-                        </div>
-                      </div>
-
-                      <div className="flex md:flex-col items-center md:items-end gap-2 shrink-0">
-                        <span className="text-xs font-semibold capitalize text-stone-800">
-                          Status: {req.status}
-                        </span>
-                        {req.status === 'pending' && (
-                          <div className="flex gap-2">
+                          <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={reportNotesDraft[r.id] ?? r.staffNotes ?? ''}
+                              onChange={(e) =>
+                                setReportNotesDraft((prev) => ({ ...prev, [r.id]: e.target.value }))
+                              }
+                              placeholder="Coordinator triage / dispatch notes (synced to public tracking summary)..."
+                              className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-md"
+                            />
                             <button
                               type="button"
-                              onClick={() => handleAdoptionStatus(req, 'approved')}
-                              className="px-3.5 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-medium rounded-lg cursor-pointer"
+                              onClick={() => handleAdvanceReport(r, r.status)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-stone-100 hover:bg-stone-200 border border-stone-300 rounded-md cursor-pointer"
                             >
-                              Approve
+                              Save Note
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAdoptionStatus(req, 'rejected')}
-                              className="px-3.5 py-2 bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium rounded-lg cursor-pointer"
-                            >
-                              Reject
-                            </button>
+                          </div>
+                        </div>
+
+                        {r.photo && (
+                          <div className="md:col-span-4">
+                            <img
+                              src={r.photo}
+                              alt={`Sighting ${r.code}`}
+                              className="w-full h-36 object-cover rounded-lg border border-stone-200"
+                            />
                           </div>
                         )}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Shelter Animals Tab */}
-        {tab === 'animals' && (
-          <div className="mt-6 space-y-6">
-            {animals.length === 0 && (
-              <div className="bg-violet-50 border border-violet-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-sm font-bold text-violet-950">Quick Start Pet Profiles</h3>
-                  <p className="text-xs text-violet-900 mt-0.5">
-                    No pets are listed yet. Load our three sample rescue profiles (Biscuit, Mingming, and Mango) in one click to get started.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={savingAnimal}
-                  onClick={handleSeedStarterAnimals}
-                  className="px-4 py-2 bg-violet-800 hover:bg-violet-900 text-white text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Load 3 Sample Pets
-                </button>
+                  );
+                })}
               </div>
             )}
+          </section>
+        )}
 
-            <form
-              onSubmit={handleAddAnimal}
-              className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
-            >
-              <h2 className="text-base font-bold text-stone-900">Add a Pet to the Adoption Catalog</h2>
-              <div className="grid sm:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Name *</label>
+        {/* TAB 2: SHELTER, MEDICAL & SANCTUARY REGISTRY */}
+        {tab === 'animals' && (
+          <section className="space-y-6">
+            {isStaffOrAdmin && (
+              <div className="bg-white border border-stone-200 rounded-xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold text-[#23332C]">
+                      Register Shelter Intake or Sanctuary Animal
+                    </h2>
+                    <p className="text-xs text-stone-600">
+                      Track intake dates, rescue case codes, care stages, and baseline RA 9482
+                      rabies vaccination compliance.
+                    </p>
+                  </div>
+                  {animals.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSeedStarterAnimals}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#23332C] text-white rounded-lg cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Load Starter Shelter &amp; Sanctuary Animals
+                    </button>
+                  )}
+                </div>
+
+                <form onSubmit={handleAddAnimal} className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
                   <input
                     type="text"
                     required
                     value={animalName}
                     onChange={(e) => setAnimalName(e.target.value)}
-                    placeholder="e.g. Bantay"
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
+                    placeholder="Animal Name *"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Species *</label>
-                  <input
-                    type="text"
-                    required
+                  <select
                     value={animalSpecies}
                     onChange={(e) => setAnimalSpecies(e.target.value)}
-                    placeholder="Dog, Cat..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="Dog">Dog</option>
+                    <option value="Cat">Cat</option>
+                    <option value="Other">Other</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={animalBreed}
+                    onChange={(e) => setAnimalBreed(e.target.value)}
+                    placeholder="Breed / Type (e.g. Aspin)"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Age *</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min={0}
-                      required
-                      value={animalAgeNum}
-                      onChange={(e) => setAnimalAgeNum(e.target.value)}
-                      className="w-20 px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
-                    />
-                    <select
-                      value={animalAgeUnit}
-                      onChange={(e) => setAnimalAgeUnit(e.target.value as 'Months' | 'Years')}
-                      className="flex-1 px-2 py-2 text-sm border border-stone-300 rounded-lg bg-white"
-                    >
-                      <option>Months</option>
-                      <option>Years</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Sex *</label>
+                  <input
+                    type="text"
+                    value={animalAge}
+                    onChange={(e) => setAnimalAge(e.target.value)}
+                    placeholder="Age (e.g. 8 months)"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm"
+                  />
                   <select
                     value={animalSex}
                     onChange={(e) => setAnimalSex(e.target.value as 'Male' | 'Female')}
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white"
                   >
-                    <option>Male</option>
-                    <option>Female</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
                   </select>
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">About This Pet</label>
-                  <textarea
-                    rows={3}
-                    value={animalDesc}
-                    onChange={(e) => setAnimalDesc(e.target.value)}
-                    placeholder="Temperament, rescue story, and how they get along with kids or other pets..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
+                  <select
+                    value={animalCareStage}
+                    onChange={(e) => setAnimalCareStage(e.target.value as CareStage)}
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm bg-white"
+                  >
+                    {Object.entries(CARE_STAGE_META).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={animalRescueCode}
+                    onChange={(e) => setAnimalRescueCode(e.target.value)}
+                    placeholder="Origin Report Code (RP-...)"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm font-mono uppercase"
                   />
-                </div>
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1">Medical & Vaccination Notes</label>
-                    <input
-                      type="text"
-                      value={medicalNotes}
-                      onChange={(e) => setMedicalNotes(e.target.value)}
-                      placeholder="e.g. 5-in-1 & rabies current, dewormed"
-                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-4 pt-1 text-xs text-stone-700">
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={vaccinated}
-                        onChange={(e) => setVaccinated(e.target.checked)}
-                        className="rounded border-stone-300 text-violet-800"
-                      />
-                      Vaccinated
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rabiesVaccinated}
-                        onChange={(e) => setRabiesVaccinated(e.target.checked)}
-                        className="rounded border-stone-300 text-violet-800"
-                      />
-                      Anti-Rabies
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={spayedNeutered}
-                        onChange={(e) => setSpayedNeutered(e.target.checked)}
-                        className="rounded border-stone-300 text-violet-800"
-                      />
-                      Spayed/Neutered
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4 items-end">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Upload Photo</label>
                   <input
                     type="file"
                     accept="image/*"
                     onChange={(e) => setAnimalPhotoFile(e.target.files?.[0] || null)}
-                    className="block w-full text-xs text-stone-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-stone-300 file:text-xs file:font-medium file:bg-stone-50"
+                    className="px-2 py-1.5 border border-stone-300 rounded-lg bg-[#FAF8F4]"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">Or Image URL</label>
-                  <input
-                    type="text"
-                    value={animalPhotoUrl}
-                    onChange={(e) => setAnimalPhotoUrl(e.target.value)}
-                    placeholder="https://... or /images/..."
-                    className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-700"
+
+                  <textarea
+                    rows={2}
+                    value={animalDesc}
+                    onChange={(e) => setAnimalDesc(e.target.value)}
+                    placeholder="Temperament, rescue story, and care summary..."
+                    className="sm:col-span-2 px-3 py-2 border border-stone-300 rounded-lg text-sm"
                   />
-                </div>
-              </div>
+                  <textarea
+                    rows={2}
+                    value={animalMedNotes}
+                    onChange={(e) => setAnimalMedNotes(e.target.value)}
+                    placeholder="Initial veterinary & medical notes..."
+                    className="sm:col-span-2 px-3 py-2 border border-stone-300 rounded-lg text-sm"
+                  />
 
-              <button
-                type="submit"
-                disabled={savingAnimal}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-violet-800 hover:bg-violet-900 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {savingAnimal ? 'Publishing...' : 'Publish Pet Profile'}
-              </button>
-            </form>
-
-            {/* Shelter Animals List */}
-            <div className="bg-white border border-stone-200 rounded-xl divide-y divide-stone-200">
-              {animals.map((a) => (
-                <div key={a.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div className="w-16 h-16 rounded-lg bg-stone-100 overflow-hidden shrink-0">
-                      {a.photo ? (
-                        <img src={a.photo} alt={a.name} className="w-full h-full object-cover" />
-                      ) : null}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-stone-900">
-                        {a.name}{' '}
-                        <span className="font-normal text-xs text-stone-500">
-                          · {a.species} · {a.age} · {a.sex}
-                        </span>
-                      </div>
-                      <p className="text-xs text-stone-600 mt-0.5 truncate">{a.description}</p>
-                      <div className="flex flex-wrap gap-3 mt-1.5 text-[11px] text-stone-600">
-                        <label className="inline-flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={a.vaccinated}
-                            onChange={(e) => handleAnimalUpdate(a.id, { vaccinated: e.target.checked })}
-                          />
-                          Vaccinated
-                        </label>
-                        <label className="inline-flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={a.rabiesVaccinated}
-                            onChange={(e) => handleAnimalUpdate(a.id, { rabiesVaccinated: e.target.checked })}
-                          />
-                          Rabies
-                        </label>
-                        <label className="inline-flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={a.spayedNeutered}
-                            onChange={(e) => handleAnimalUpdate(a.id, { spayedNeutered: e.target.checked })}
-                          />
-                          Spayed/Neutered
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-4 pt-1">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={animalVaccinated}
+                        onChange={(e) => setAnimalVaccinated(e.target.checked)}
+                      />
+                      Core Vaccinated
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={animalRabies}
+                        onChange={(e) => setAnimalRabies(e.target.checked)}
+                      />
+                      Anti-Rabies (RA 9482)
+                    </label>
+                    <input
+                      type="date"
+                      value={animalRabiesDate}
+                      onChange={(e) => setAnimalRabiesDate(e.target.value)}
+                      className="px-2 py-1 border border-stone-300 rounded"
+                    />
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={animalDewormed}
+                        onChange={(e) => setAnimalDewormed(e.target.checked)}
+                      />
+                      Dewormed
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={animalSpayed}
+                        onChange={(e) => setAnimalSpayed(e.target.checked)}
+                      />
+                      Spayed / Neutered
+                    </label>
                     <select
-                      value={a.status}
-                      onChange={(e) => handleAnimalUpdate(a.id, { status: e.target.value as AnimalStatus })}
-                      aria-label={`Status for ${a.name}`}
-                      className="px-3 py-1.5 text-xs font-medium border border-stone-300 rounded-lg bg-white"
+                      value={animalQuarantine}
+                      onChange={(e) => setAnimalQuarantine(e.target.value as QuarantineStatus)}
+                      className="px-2 py-1 border border-stone-300 rounded bg-white"
                     >
-                      <option value="available">available</option>
-                      <option value="pending">pending</option>
-                      <option value="adopted">adopted</option>
+                      <option value="cleared">Quarantine: Cleared</option>
+                      <option value="quarantine">In Quarantine</option>
+                      <option value="isolation">Medical Isolation</option>
+                    </select>
+                    <select
+                      value={animalBiteHistory}
+                      onChange={(e) => setAnimalBiteHistory(e.target.value as BiteHistoryStatus)}
+                      className="px-2 py-1 border border-stone-300 rounded bg-white"
+                    >
+                      <option value="none">Bite History: None</option>
+                      <option value="observed">Under Observation</option>
+                      <option value="incident_logged">Incident Logged</option>
                     </select>
                     <button
-                      type="button"
-                      onClick={() => handleDeleteAnimal(a.id)}
-                      aria-label={`Delete ${a.name}`}
-                      className="p-2 text-stone-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
+                      type="submit"
+                      disabled={savingAnimal}
+                      className="ml-auto px-5 py-2 bg-[#3E6F58] hover:bg-[#315946] text-white font-semibold rounded-lg cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {savingAnimal ? 'Saving...' : 'Add Animal Record'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            <div className="grid md:grid-cols-2 gap-4">
+              {animals.map((animal) => {
+                const editingVet = editingVetAnimalId === animal.id && vetDraft;
+                const stageMeta = CARE_STAGE_META[animal.careStage] || CARE_STAGE_META.intake;
+
+                return (
+                  <div
+                    key={animal.id}
+                    className="bg-white border border-stone-200 rounded-xl p-5 space-y-3 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-lg font-semibold text-[#23332C]">{animal.name}</h3>
+                        <div className="text-xs text-stone-600">
+                          {animal.species}
+                          {animal.breedOrType ? ` · ${animal.breedOrType}` : ''} · {animal.age} ·{' '}
+                          {animal.sex}
+                        </div>
+                      </div>
+                      <span className={`px-2 py-0.5 text-xs border rounded font-medium ${stageMeta.tone}`}>
+                        {stageMeta.label}
+                      </span>
+                    </div>
+
+                    {isStaffOrAdmin && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-stone-500">Care Stage:</span>
+                        <select
+                          value={animal.careStage}
+                          onChange={(e) =>
+                            handleCareStageChange(animal, e.target.value as CareStage)
+                          }
+                          className="px-2.5 py-1 border border-stone-300 rounded-md bg-[#FAF8F4] font-medium"
+                        >
+                          {Object.entries(CARE_STAGE_META).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v.label}
+                            </option>
+                          ))}
+                        </select>
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAnimal(animal)}
+                            className="ml-auto text-xs text-red-700 hover:underline cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Medical / Vet Compliance Section */}
+                    {editingVet ? (
+                      <div className="p-3.5 rounded-lg bg-[#FAF8F4] border border-emerald-700/30 space-y-3 text-xs">
+                        <div className="font-semibold text-[#3E6F58] flex items-center gap-1.5">
+                          <Stethoscope className="w-4 h-4" />
+                          Veterinary &amp; RA 9482 Compliance Update
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="inline-flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={vetDraft.vaccinated}
+                              onChange={(e) =>
+                                setVetDraft({ ...vetDraft, vaccinated: e.target.checked })
+                              }
+                            />
+                            Core Vaccinated
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={vetDraft.rabiesVaccinated}
+                              onChange={(e) =>
+                                setVetDraft({ ...vetDraft, rabiesVaccinated: e.target.checked })
+                              }
+                            />
+                            Anti-Rabies Current
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={vetDraft.dewormed}
+                              onChange={(e) =>
+                                setVetDraft({ ...vetDraft, dewormed: e.target.checked })
+                              }
+                            />
+                            Dewormed
+                          </label>
+                          <label className="inline-flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={vetDraft.spayedNeutered}
+                              onChange={(e) =>
+                                setVetDraft({ ...vetDraft, spayedNeutered: e.target.checked })
+                              }
+                            />
+                            Spayed / Neutered
+                          </label>
+                        </div>
+                        <div className="grid sm:grid-cols-3 gap-2">
+                          <input
+                            type="date"
+                            value={vetDraft.rabiesDate}
+                            onChange={(e) =>
+                              setVetDraft({ ...vetDraft, rabiesDate: e.target.value })
+                            }
+                            className="px-2 py-1 border border-stone-300 rounded bg-white"
+                          />
+                          <select
+                            value={vetDraft.quarantineStatus}
+                            onChange={(e) =>
+                              setVetDraft({
+                                ...vetDraft,
+                                quarantineStatus: e.target.value as QuarantineStatus,
+                              })
+                            }
+                            className="px-2 py-1 border border-stone-300 rounded bg-white"
+                          >
+                            <option value="cleared">Cleared</option>
+                            <option value="quarantine">Quarantine</option>
+                            <option value="isolation">Isolation</option>
+                          </select>
+                          <select
+                            value={vetDraft.biteHistory}
+                            onChange={(e) =>
+                              setVetDraft({
+                                ...vetDraft,
+                                biteHistory: e.target.value as BiteHistoryStatus,
+                              })
+                            }
+                            className="px-2 py-1 border border-stone-300 rounded bg-white"
+                          >
+                            <option value="none">Bite: None</option>
+                            <option value="observed">Bite: Observed</option>
+                            <option value="incident_logged">Incident Logged</option>
+                          </select>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={vetDraft.medicalNotes}
+                          onChange={(e) =>
+                            setVetDraft({ ...vetDraft, medicalNotes: e.target.value })
+                          }
+                          placeholder="Clinical findings & vaccination remarks..."
+                          className="w-full px-2.5 py-1.5 border border-stone-300 rounded bg-white"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingVetAnimalId(null);
+                              setVetDraft(null);
+                            }}
+                            className="px-3 py-1 border border-stone-300 rounded bg-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveVetMedical(animal)}
+                            className="px-3.5 py-1 bg-[#3E6F58] text-white font-semibold rounded cursor-pointer"
+                          >
+                            Save Medical Record
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-stone-700 bg-[#FAF8F4] border border-stone-200 rounded-lg p-3 space-y-1.5">
+                        <div className="flex flex-wrap gap-x-4 gap-y-1">
+                          <span>Core: {animal.vaccinated ? 'Yes' : 'No'}</span>
+                          <span>
+                            Rabies: {animal.rabiesVaccinated ? 'Yes' : 'No'}
+                            {animal.rabiesDate ? ` (${animal.rabiesDate})` : ''}
+                          </span>
+                          <span>Dewormed: {animal.dewormed ? 'Yes' : 'No'}</span>
+                          <span>Neutered: {animal.spayedNeutered ? 'Yes' : 'No'}</span>
+                          <span className="capitalize">Quarantine: {animal.quarantineStatus}</span>
+                          <span>Bite: {animal.biteHistory}</span>
+                        </div>
+                        {animal.medicalNotes && <p className="text-stone-600">{animal.medicalNotes}</p>}
+                        <button
+                          type="button"
+                          onClick={() => openVetEditor(animal)}
+                          className="inline-flex items-center gap-1 text-[#3E6F58] font-semibold hover:underline cursor-pointer pt-1"
+                        >
+                          <Stethoscope className="w-3.5 h-3.5" />
+                          Update Veterinary &amp; Rabies Record
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 3: PERMANENT ADOPTION SCREENING */}
+        {tab === 'adoptions' && isStaffOrAdmin && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'pending', 'screening', 'approved', 'rejected'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setAdoptionFilter(f)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md border cursor-pointer ${
+                    adoptionFilter === f
+                      ? 'bg-[#3E6F58] border-[#3E6F58] text-white'
+                      : 'bg-white border-stone-300 text-stone-700'
+                  }`}
+                >
+                  {f === 'all' ? 'All Applications' : ADOPTION_STATUS_META[f].label}
+                </button>
+              ))}
+            </div>
+
+            {filteredAdoptions.length === 0 ? (
+              <div className="bg-white border border-stone-200 rounded-xl p-8 text-center text-sm text-stone-600">
+                No permanent adoption applications in this view.
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                {filteredAdoptions.map((req) => {
+                  const meta = ADOPTION_STATUS_META[req.status] || ADOPTION_STATUS_META.pending;
+                  return (
+                    <div
+                      key={req.id}
+                      className="bg-white border border-stone-200 rounded-xl p-5 space-y-3 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-mono font-bold tabular-nums">{req.code}</span>
+                            <span className="font-semibold text-[#3E6F58]">{meta.label}</span>
+                            <span className="text-stone-500 tabular-nums">
+                              {formatTimestamp(req.createdAt)}
+                            </span>
+                          </div>
+                          <h3 className="text-base font-semibold text-[#23332C] mt-1">
+                            {req.applicantName} (Age {req.age}) → Permanent Adoption of{' '}
+                            {req.animalName}
+                          </h3>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {req.status === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateAdoption(req, 'screening')}
+                              className="px-3.5 py-1.5 text-xs font-semibold bg-[#23332C] text-white rounded-md cursor-pointer"
+                            >
+                              Move to Home Screening
+                            </button>
+                          )}
+                          {isSuperAdmin && (req.status === 'pending' || req.status === 'screening') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateAdoption(req, 'approved')}
+                                className="inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold bg-[#3E6F58] text-white rounded-md cursor-pointer"
+                              >
+                                <HeartHandshake className="w-3.5 h-3.5" />
+                                Approve Permanent Adoption
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateAdoption(req, 'rejected')}
+                                className="px-3.5 py-1.5 text-xs font-semibold bg-red-700 text-white rounded-md cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-3 gap-2 text-xs text-stone-700 bg-[#FAF8F4] border border-stone-200 rounded-lg p-3">
+                        <div>
+                          <strong>Contact:</strong> {req.contact} ({req.accountEmail})
+                        </div>
+                        <div>
+                          <strong>Home:</strong> {req.housing} ({req.ownsOrRents}) · Yard:{' '}
+                          {req.hasYard} · Size: {req.householdSize}
+                        </div>
+                        <div>
+                          <strong>Care:</strong> {req.experience} · Alone: {req.hoursAlone} ·{' '}
+                          {req.visitTime}
+                        </div>
+                      </div>
+
+                      <p className="text-xs sm:text-sm text-stone-800">{req.reason}</p>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={adoptionNotesDraft[req.id] ?? req.reviewNotes ?? ''}
+                          onChange={(e) =>
+                            setAdoptionNotesDraft((prev) => ({ ...prev, [req.id]: e.target.value }))
+                          }
+                          placeholder="Screening & interview notes..."
+                          className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-md"
+                        />
+                        {!isSuperAdmin && (
+                          <span className="text-[11px] text-stone-500 self-center">
+                            Final approval/rejection requires Super Admin sign-off.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 4: SUPER ADMIN ROLE HIERARCHY */}
+        {tab === 'roles' && isSuperAdmin && (
+          <section className="grid lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 bg-white border border-stone-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#3E6F58]">
+                <Users className="w-4 h-4" />
+                <span>Assign Operational Role</span>
+              </div>
+              <form onSubmit={handleAssignRole} className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold mb-1">Select Verified Google User</label>
+                  <select
+                    value={roleUid}
+                    onChange={(e) => {
+                      const picked = registeredUsers.find((u) => u.uid === e.target.value);
+                      if (picked) {
+                        setRoleUid(picked.uid);
+                        setRoleEmail(picked.email);
+                        setRoleDisplayName(picked.displayName);
+                      } else {
+                        setRoleUid(e.target.value);
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-stone-300 rounded-lg bg-white text-sm"
+                  >
+                    <option value="">-- Choose signed-in user or enter UID manually --</option>
+                    {registeredUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({u.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={roleUid}
+                  onChange={(e) => setRoleUid(e.target.value)}
+                  placeholder="Firebase User UID *"
+                  className="w-full px-3 py-2 border border-stone-300 rounded-lg font-mono"
+                />
+                <input
+                  type="email"
+                  required
+                  value={roleEmail}
+                  onChange={(e) => setRoleEmail(e.target.value)}
+                  placeholder="Verified Google Email *"
+                  className="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"
+                />
+                <input
+                  type="text"
+                  required
+                  value={roleDisplayName}
+                  onChange={(e) => setRoleDisplayName(e.target.value)}
+                  placeholder="Display Name *"
+                  className="w-full px-3 py-2 border border-stone-300 rounded-lg text-sm"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={roleValue}
+                    onChange={(e) => setRoleValue(e.target.value as OpsRole)}
+                    className="px-3 py-2 border border-stone-300 rounded-lg bg-white text-sm"
+                  >
+                    <option value="staff">Shelter Staff</option>
+                    <option value="vet">Partner Veterinarian</option>
+                    <option value="super_admin">Super Admin</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={roleDepartment}
+                    onChange={(e) => setRoleDepartment(e.target.value)}
+                    placeholder="Department"
+                    className="px-3 py-2 border border-stone-300 rounded-lg text-sm"
+                  />
+                </div>
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={roleActive}
+                    onChange={(e) => setRoleActive(e.target.checked)}
+                  />
+                  Role Active Immediately
+                </label>
+                <button
+                  type="submit"
+                  disabled={savingRole}
+                  className="w-full py-2.5 bg-[#3E6F58] hover:bg-[#315946] text-white text-xs sm:text-sm font-semibold rounded-lg cursor-pointer"
+                >
+                  {savingRole ? 'Saving Role...' : 'Save Operational Role'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7 bg-white border border-stone-200 rounded-xl p-5 space-y-3">
+              <h2 className="text-lg font-semibold text-[#23332C]">Active Role Directory</h2>
+              <div className="space-y-2">
+                {SUPER_ADMIN_EMAILS.map((email) => (
+                  <div
+                    key={email}
+                    className="p-3 rounded-lg bg-[#EEF5F0] border border-[#C9DDD0] text-xs flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 truncate">
+                      <strong className="text-[#23332C]">Root Super Admin:</strong>{' '}
+                      <span className="font-mono">{email}</span>
+                    </div>
+                    <span className="font-semibold text-[#3E6F58] shrink-0">Bootstrapped</span>
+                  </div>
+                ))}
+              </div>
+
+              {staffRoles.length === 0 ? (
+                <p className="text-xs text-stone-600 py-4">
+                  No additional staff or veterinarian accounts assigned yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-stone-100">
+                  {staffRoles.map((item) => (
+                    <div
+                      key={item.uid}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#23332C] text-sm">
+                          {item.displayName}{' '}
+                          <span className="font-mono text-xs text-[#3E6F58]">
+                            · {OPS_ROLE_LABELS[item.role]}
+                          </span>
+                        </div>
+                        <div className="text-stone-600">
+                          {item.email} · {item.department}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRoleActive(item)}
+                        className={`px-3 py-1 rounded border font-semibold cursor-pointer ${
+                          item.active
+                            ? 'bg-emerald-50 border-emerald-300 text-[#3E6F58]'
+                            : 'bg-stone-100 border-stone-300 text-stone-600'
+                        }`}
+                      >
+                        {item.active ? 'Active (Click to Suspend)' : 'Suspended (Activate)'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 5: RA 10173 PRIVACY & GOVERNANCE */}
+        {tab === 'privacy' && isSuperAdmin && (
+          <section className="space-y-3.5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#23332C]">
+              <FileCheck2 className="w-4 h-4 text-[#3E6F58]" />
+              <span>RA 10173 Data Access, Correction &amp; Deletion Queue</span>
+            </div>
+            {privacyRequests.length === 0 ? (
+              <div className="bg-white border border-stone-200 rounded-xl p-8 text-center text-sm text-stone-600">
+                No privacy requests submitted.
+              </div>
+            ) : (
+              privacyRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="bg-white border border-stone-200 rounded-xl p-5 space-y-3 text-xs sm:text-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono uppercase font-semibold text-[#3E6F58]">
+                        {req.requestType}
+                      </span>{' '}
+                      · <strong>{req.requesterName}</strong> ({req.accountEmail})
+                      {req.targetCode && (
+                        <span className="font-mono text-stone-500 ml-2">{req.targetCode}</span>
+                      )}
+                    </div>
+                    <span className="font-mono uppercase text-xs font-semibold">
+                      {req.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <p className="text-stone-700">{req.details}</p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={privacyNotesDraft[req.id] ?? req.resolutionNote ?? ''}
+                      onChange={(e) =>
+                        setPrivacyNotesDraft((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      placeholder="Resolution explanation logged for requester..."
+                      className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-md"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleResolvePrivacy(req, 'in_review')}
+                      className="px-3 py-1.5 text-xs font-semibold border border-stone-300 rounded-md cursor-pointer"
+                    >
+                      In Review
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleResolvePrivacy(req, 'resolved')}
+                      className="px-3.5 py-1.5 text-xs font-semibold bg-[#3E6F58] text-white rounded-md cursor-pointer"
+                    >
+                      Mark Resolved
                     </button>
                   </div>
                 </div>
-              ))}
+              ))
+            )}
+          </section>
+        )}
+
+        {/* TAB 6: IMMUTABLE AUDIT LOGS */}
+        {tab === 'audit' && (
+          <section className="bg-white border border-stone-200 rounded-xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold text-sm text-[#23332C]">
+                <Activity className="w-4 h-4 text-[#3E6F58]" />
+                <span>Immutable Operational Audit Trail</span>
+              </div>
+              <span className="text-xs text-stone-500 font-mono tabular-nums">
+                {auditLogs.length} entries
+              </span>
             </div>
-          </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF8F4] border-b border-stone-200 text-stone-600">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Timestamp</th>
+                    <th className="px-4 py-2.5 font-semibold">Operator</th>
+                    <th className="px-4 py-2.5 font-semibold">Role</th>
+                    <th className="px-4 py-2.5 font-semibold">Target</th>
+                    <th className="px-4 py-2.5 font-semibold">Summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-stone-50">
+                      <td className="px-4 py-2.5 font-mono text-stone-500 tabular-nums whitespace-nowrap">
+                        {formatTimestamp(log.createdAt)}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-[#23332C]">{log.actorEmail}</td>
+                      <td className="px-4 py-2.5 font-mono text-[#3E6F58]">
+                        {OPS_ROLE_LABELS[log.actorRole] || log.actorRole}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-stone-600">{log.targetId}</td>
+                      <td className="px-4 py-2.5 text-stone-700">{log.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         )}
       </main>
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 bg-stone-900 text-white text-xs font-medium px-4 py-3 rounded-lg shadow-lg"
+          className="animate-sheet-in fixed bottom-5 right-5 z-50 bg-[#23332C] text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-emerald-700/60 flex items-center gap-2"
         >
-          {toast}
+          <Check className="w-4 h-4 text-emerald-300" />
+          <span>{toast}</span>
         </div>
       )}
     </div>

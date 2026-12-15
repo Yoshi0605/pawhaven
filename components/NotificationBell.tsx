@@ -10,12 +10,15 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { Bell, Check, X } from 'lucide-react';
+import { ArrowRight, Bell, Check, X } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { AdoptionRecord, ReportRecord, TrackingEntry } from '@/lib/types';
-import { formatTimestamp } from '@/lib/utils';
+import {
+  ADOPTION_STATUS_META,
+  formatTimestamp,
+  REPORT_STATUS_META,
+} from '@/lib/utils';
 import { useAccount } from './AccountProvider';
-import { useLanguage } from './LanguageProvider';
 import { handleFirestoreError, OperationType } from '@/lib/firestoreErrors';
 
 interface NotificationItem {
@@ -23,18 +26,9 @@ interface NotificationItem {
   kind: 'report' | 'adoption';
   label: string;
   status: string;
+  summaryNote?: string;
   updatedAt: unknown;
 }
-
-const STATUS_DOT: Record<string, string> = {
-  new: 'bg-amber-500',
-  dispatched: 'bg-violet-600',
-  rescued: 'bg-emerald-600',
-  closed: 'bg-zinc-500',
-  pending: 'bg-amber-500',
-  approved: 'bg-emerald-600',
-  rejected: 'bg-red-600',
-};
 
 function readSeenMap(storageKey: string): Record<string, string> {
   if (typeof window === 'undefined') return {};
@@ -45,13 +39,24 @@ function readSeenMap(storageKey: string): Record<string, string> {
   }
 }
 
+export function triggerTrackLookup(code: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('pawhaven-track-code', { detail: code }));
+  const el = document.getElementById('track');
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth' });
+  }
+}
+
 export default function NotificationBell() {
-  const { authReady, activeAccount, trackedCodes, addTrackedCode, setAccountModalOpen } = useAccount();
-  const { lang } = useLanguage();
-  const [items, setItems] = useState<NotificationItem[]>([]);
+  const { authReady, activeAccount, trackedCodes, addTrackedCode, setAccountModalOpen } =
+    useAccount();
+  const [accountItems, setAccountItems] = useState<NotificationItem[]>([]);
+  const [trackedItems, setTrackedItems] = useState<NotificationItem[]>([]);
   const [seenMap, setSeenMap] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
   const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState('');
   const [popup, setPopup] = useState<NotificationItem | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -61,29 +66,25 @@ export default function NotificationBell() {
 
   const seenStorageKey = activeAccount ? `ph_seen_${activeAccount.id}` : 'ph_seen_guest';
 
-  const statusText = (status: string) => {
-    if (lang === 'fil') {
-      const map: Record<string, string> = {
-        new: 'Natanggap na ang ulat at hinihintay ang pagsusuri ng staff',
-        dispatched: 'Papunta na ang rescue team sa lokasyon',
-        rescued: 'Ligtas nang na-rescue ang hayop ng team',
-        closed: 'Sarado na ang kasong ito',
-        pending: 'Sinusuri pa ng staff ang aplikasyon',
-        approved: 'Aprubado ang aplikasyon',
-        rejected: 'Hindi naaprubahan ang aplikasyon',
-      };
-      return map[status] || status;
+  // Merge account items + any manually tracked codes without duplicates
+  const items = React.useMemo(() => {
+    const byCode: Record<string, NotificationItem> = {};
+    for (const item of trackedItems) {
+      byCode[item.code] = item;
     }
-    const map: Record<string, string> = {
-      new: 'Report received. Staff will review it soon.',
-      dispatched: 'Rescue team is on the way to the pinned site.',
-      rescued: 'Animal has been safely assisted by the team.',
-      closed: 'Report case closed.',
-      pending: 'Application under staff review.',
-      approved: 'Application approved.',
-      rejected: 'Application not approved.',
-    };
-    return map[status] || status;
+    for (const item of accountItems) {
+      byCode[item.code] = item;
+    }
+    return Object.values(byCode);
+  }, [accountItems, trackedItems]);
+
+  const statusMeta = (item: NotificationItem) => {
+    if (item.kind === 'report') {
+      const meta = REPORT_STATUS_META[item.status as keyof typeof REPORT_STATUS_META];
+      return meta || { label: item.status, description: item.summaryNote || '', dot: 'bg-stone-500' };
+    }
+    const meta = ADOPTION_STATUS_META[item.status as keyof typeof ADOPTION_STATUS_META];
+    return meta || { label: item.status, description: item.summaryNote || '', dot: 'bg-stone-500' };
   };
 
   useEffect(() => {
@@ -116,9 +117,12 @@ export default function NotificationBell() {
     };
   }, [open]);
 
-  // Real-time updates for signed-in Google users
+  // Real-time updates for verified signed-in Google accounts across all devices
   useEffect(() => {
-    if (!authReady || activeAccount?.type !== 'google') return;
+    if (!authReady || activeAccount?.type !== 'google') {
+      setAccountItems([]);
+      return;
+    }
 
     const uid = activeAccount.id;
     let reportDocs: ReportRecord[] = [];
@@ -126,7 +130,7 @@ export default function NotificationBell() {
     let reportsReady = false;
     let adoptionsReady = false;
 
-    const syncItems = () => {
+    const syncAccountItems = () => {
       if (!reportsReady || !adoptionsReady) return;
       const merged: NotificationItem[] = [
         ...reportDocs.map((r) => ({
@@ -134,6 +138,7 @@ export default function NotificationBell() {
           kind: 'report' as const,
           label: `${r.species} · ${r.urgency}`,
           status: r.status,
+          summaryNote: r.staffNotes,
           updatedAt: r.updatedAt || r.createdAt,
         })),
         ...adoptionDocs.map((a) => ({
@@ -141,6 +146,7 @@ export default function NotificationBell() {
           kind: 'adoption' as const,
           label: `Adopt ${a.animalName}`,
           status: a.status,
+          summaryNote: a.reviewNotes,
           updatedAt: a.updatedAt || a.createdAt,
         })),
       ];
@@ -149,24 +155,27 @@ export default function NotificationBell() {
         merged.forEach((i) => {
           initial[i.code] = i.status;
         });
-        prevStatusRef.current = initial;
+        prevStatusRef.current = { ...prevStatusRef.current, ...initial };
         initializedRef.current = true;
       }
-      setItems(merged);
+      setAccountItems(merged);
     };
 
     const qReports = query(
       collection(db, 'reports'),
       where('accountId', '==', uid),
       orderBy('createdAt', 'desc'),
-      limit(20),
+      limit(25),
     );
     const unsubReports = onSnapshot(
       qReports,
       (snap) => {
-        reportDocs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReportRecord, 'id'>) }));
+        reportDocs = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ReportRecord, 'id'>),
+        }));
         reportsReady = true;
-        syncItems();
+        syncAccountItems();
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'reports'),
     );
@@ -175,14 +184,17 @@ export default function NotificationBell() {
       collection(db, 'adoption_requests'),
       where('accountId', '==', uid),
       orderBy('createdAt', 'desc'),
-      limit(20),
+      limit(25),
     );
     const unsubAdoptions = onSnapshot(
       qAdoptions,
       (snap) => {
-        adoptionDocs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdoptionRecord, 'id'>) }));
+        adoptionDocs = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AdoptionRecord, 'id'>),
+        }));
         adoptionsReady = true;
-        syncItems();
+        syncAccountItems();
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'adoption_requests'),
     );
@@ -193,16 +205,18 @@ export default function NotificationBell() {
     };
   }, [authReady, activeAccount?.id, activeAccount?.type]);
 
-  // Zero-PII tracking/{code} docs for Demo / Guest accounts
+  // Zero-PII tracking/{code} live subscriptions for followed & emergency guest codes
   useEffect(() => {
-    if (!authReady || activeAccount?.type === 'google') return;
+    if (!authReady) return;
     if (trackedCodes.length === 0) {
-      setItems([]);
-      initializedRef.current = true;
+      setTrackedItems([]);
+      if (activeAccount?.type !== 'google') {
+        initializedRef.current = true;
+      }
       return;
     }
 
-    const activeCodes = trackedCodes.slice(0, 12);
+    const activeCodes = trackedCodes.slice(0, 15);
     const trackingStore: Record<string, TrackingEntry> = {};
     const resolvedSet = new Set<string>();
 
@@ -217,7 +231,7 @@ export default function NotificationBell() {
           if (resolvedSet.size < activeCodes.length && !initializedRef.current) {
             return;
           }
-          const next = activeCodes
+          const next: NotificationItem[] = activeCodes
             .map((c) => trackingStore[c])
             .filter((t): t is TrackingEntry => Boolean(t))
             .map((t) => ({
@@ -225,9 +239,11 @@ export default function NotificationBell() {
               kind: t.kind,
               label: t.label,
               status: t.status,
+              summaryNote: t.summaryNote,
               updatedAt: t.updatedAt || t.createdAt,
             }));
-          if (!initializedRef.current) {
+
+          if (!initializedRef.current && activeAccount?.type !== 'google') {
             const initial: Record<string, string> = {};
             next.forEach((i) => {
               initial[i.code] = i.status;
@@ -235,7 +251,7 @@ export default function NotificationBell() {
             prevStatusRef.current = initial;
             initializedRef.current = true;
           }
-          setItems(next);
+          setTrackedItems(next);
         },
         (err) => handleFirestoreError(err, OperationType.GET, `tracking/${code}`),
       ),
@@ -246,7 +262,7 @@ export default function NotificationBell() {
     };
   }, [authReady, activeAccount?.type, trackedCodes.join(',')]);
 
-  // Live toast popup on new report or status update
+  // Live toast popup on new submission or status transition across devices
   useEffect(() => {
     if (!initializedRef.current || items.length === 0) return;
 
@@ -256,7 +272,7 @@ export default function NotificationBell() {
         prevStatusRef.current[item.code] = item.status;
         setPopup(item);
         if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
-        popupTimerRef.current = setTimeout(() => setPopup(null), 5500);
+        popupTimerRef.current = setTimeout(() => setPopup(null), 6000);
         break;
       }
     }
@@ -289,7 +305,11 @@ export default function NotificationBell() {
   const handleAddCode = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = codeInput.trim().toUpperCase();
-    if (!/^(RP|AD)-[A-Z0-9]{6}$/.test(clean)) return;
+    if (!/^(RP|AD)-[A-Z0-9]{6}$/.test(clean)) {
+      setCodeError('Enter a valid RP-XXXXXX or AD-XXXXXX tracking code.');
+      return;
+    }
+    setCodeError('');
     addTrackedCode(clean);
     setCodeInput('');
   };
@@ -301,11 +321,11 @@ export default function NotificationBell() {
           type="button"
           onClick={handleToggle}
           aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
-          className="relative p-2 text-violet-100 hover:text-white hover:bg-violet-900/70 rounded-lg transition-colors cursor-pointer"
+          className="relative p-2 text-[#54625B] hover:text-[#23332C] hover:bg-[#EEF3EE] rounded-lg transition-colors cursor-pointer"
         >
           <Bell className="w-5 h-5" />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-stone-950 text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#22133B]">
+            <span className="absolute -top-0.5 -right-0.5 min-w-[19px] h-[19px] px-1 rounded-full bg-[#B6724C] text-white text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#FAF8F4]">
               {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
@@ -314,37 +334,36 @@ export default function NotificationBell() {
         {open && (
           <div
             role="dialog"
-            aria-label="Case notifications"
-            className="animate-sheet-in absolute right-0 mt-2 w-80 sm:w-96 bg-white text-zinc-900 border border-violet-200 rounded-xl shadow-2xl z-50 overflow-hidden"
+            aria-label="Live Case Notifications"
+            className="animate-sheet-in absolute right-0 mt-2 w-80 sm:w-96 bg-white text-[#23332C] border border-[#E3E1DA] rounded-xl shadow-xl z-50 overflow-hidden"
           >
-            <div className="px-4 py-3 border-b border-violet-100 flex items-center justify-between gap-2 bg-[#FAF8FD]">
+            <div className="px-4 py-3 border-b border-[#E3E1DA] flex items-center justify-between gap-2 bg-[#FAF8F4]">
               <div>
-                <div className="text-sm font-bold text-zinc-900">
-                  {lang === 'fil' ? 'Mga Abiso' : 'Notifications'}
-                </div>
-                <div className="text-xs text-zinc-700">
-                  {activeAccount ? activeAccount.name : lang === 'fil' ? 'Sesyon ng Bisita' : 'Guest Session'}
+                <div className="text-sm font-semibold text-[#23332C]">Live Case Notifications</div>
+                <div className="text-xs text-[#54625B]">
+                  {activeAccount
+                    ? `${activeAccount.name} · Synced across devices`
+                    : 'Emergency Browser Session'}
                 </div>
               </div>
               {items.length > 0 && (
                 <button
                   type="button"
                   onClick={markAllRead}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-violet-800 hover:text-violet-950 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#3E6F58] hover:underline cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  {lang === 'fil' ? 'Markahang nabasa' : 'Mark read'}
+                  Mark read
                 </button>
               )}
             </div>
 
-            <div className="max-h-72 overflow-y-auto divide-y divide-violet-100">
+            <div className="max-h-72 overflow-y-auto divide-y divide-stone-100">
               {items.length === 0 ? (
-                <div className="p-6 text-center text-sm text-zinc-700 space-y-2.5">
-                  <p className="font-semibold text-zinc-900">
-                    {lang === 'fil'
-                      ? 'Wala pang update. Aabisuhan ka namin kapag nasuri na ng staff ang iyong ulat.'
-                      : "No updates yet. We'll notify you when staff reviews your report."}
+                <div className="p-6 text-center text-sm text-[#54625B] space-y-2.5">
+                  <p className="font-medium text-[#23332C]">
+                    No active cases yet. Status changes appear here automatically as rescue and
+                    adoption teams update your case.
                   </p>
                   {!activeAccount && (
                     <button
@@ -353,87 +372,110 @@ export default function NotificationBell() {
                         setOpen(false);
                         setAccountModalOpen(true);
                       }}
-                      className="text-xs font-bold text-violet-800 hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#3E6F58] hover:underline cursor-pointer"
                     >
-                      {lang === 'fil' ? 'Mag-sign in para ma-sync ang mga update' : 'Sign in to sync your updates'}
+                      Sign in with Google to sync cases across devices
                     </button>
                   )}
                 </div>
               ) : (
                 items.map((item) => {
                   const isUnread = seenMap[item.code] !== item.status;
+                  const meta = statusMeta(item);
                   return (
-                    <div
+                    <button
                       key={item.code}
-                      className={`px-4 py-3 text-xs transition-colors ${isUnread ? 'bg-violet-50' : 'bg-white'}`}
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        triggerTrackLookup(item.code);
+                      }}
+                      className={`w-full text-left px-4 py-3 text-xs transition-colors hover:bg-[#FAF8F4] cursor-pointer ${
+                        isUnread ? 'bg-[#EEF5F0]/70' : 'bg-white'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-zinc-900">{item.code}</span>
-                        <span className="text-[11px] text-zinc-700 tabular-nums">
+                        <span className="font-mono font-semibold text-[#23332C] tabular-nums">
+                          {item.code}
+                        </span>
+                        <span className="text-[11px] text-[#64716B] tabular-nums">
                           {formatTimestamp(item.updatedAt)}
                         </span>
                       </div>
-                      <div className="text-zinc-800 font-semibold mt-0.5">
-                        {(item.kind === 'report'
-                          ? lang === 'fil'
-                            ? 'Ulat sa Hayop'
-                            : 'Rescue Report'
-                          : lang === 'fil'
-                            ? 'Aplikasyon'
-                            : 'Adoption')}{' '}
-                        · {item.label}
+                      <div className="text-[#23332C] font-medium mt-0.5">
+                        {item.kind === 'report' ? 'Rescue Case' : 'Adoption Screening'} ·{' '}
+                        {item.label}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-zinc-700">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_DOT[item.status] || 'bg-zinc-500'}`} />
-                        <span>{statusText(item.status)}</span>
+                      <div className="mt-1 flex items-center gap-2 text-[#54625B]">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
+                        <span>
+                          <strong className="text-[#23332C]">{meta.label}:</strong>{' '}
+                          {item.summaryNote || meta.description}
+                        </span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })
               )}
             </div>
 
-            <form onSubmit={handleAddCode} className="p-3 border-t border-violet-100 bg-[#F6F3FA] flex gap-2">
-              <input
-                type="text"
-                value={codeInput}
-                onChange={(e) => setCodeInput(e.target.value)}
-                placeholder={lang === 'fil' ? 'Sundan ang code (RP-A1B2C3)' : 'Follow code (e.g. RP-A1B2C3)'}
-                aria-label="Follow tracking code"
-                className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white border border-zinc-400 text-zinc-900 rounded-md focus:outline-none focus:ring-2 focus:ring-violet-700 uppercase"
-              />
-              <button
-                type="submit"
-                className="px-3 py-1.5 text-xs font-semibold bg-violet-800 hover:bg-violet-900 text-white rounded-md transition-colors cursor-pointer"
-              >
-                {lang === 'fil' ? 'Sundan' : 'Follow'}
-              </button>
+            <form
+              onSubmit={handleAddCode}
+              className="p-3 border-t border-[#E3E1DA] bg-[#FAF8F4] space-y-1.5"
+            >
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="Follow code (e.g. RP-A1B2C3)"
+                  aria-label="Follow tracking code"
+                  className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#D4D2CA] text-[#23332C] rounded-md focus:outline-none focus:ring-2 focus:ring-[#3E6F58] uppercase"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 text-xs font-semibold bg-[#3E6F58] hover:bg-[#315946] text-white rounded-md transition-colors cursor-pointer"
+                >
+                  Follow
+                </button>
+              </div>
+              {codeError && <p className="text-[11px] text-[#923B3B] font-medium">{codeError}</p>}
             </form>
           </div>
         )}
       </div>
 
-      {/* Live short pop-up toast */}
+      {/* Live non-blocking status toast */}
       {popup && (
         <div
           role="status"
           aria-live="polite"
-          className="animate-sheet-in fixed bottom-5 right-5 z-50 max-w-sm w-[calc(100vw-2.5rem)] bg-[#1E1035] text-white rounded-xl shadow-2xl border border-violet-500/50 p-4 flex items-start gap-3"
+          className="animate-sheet-in fixed bottom-5 right-5 z-50 max-w-sm w-[calc(100vw-2.5rem)] bg-[#23332C] text-white rounded-xl shadow-xl border border-[#3E6F58]/60 p-4 flex items-start gap-3"
         >
-          <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${STATUS_DOT[popup.status] || 'bg-amber-400'}`} />
+          <span
+            className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${statusMeta(popup).dot}`}
+          />
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-semibold text-amber-300">
-              {popup.kind === 'report'
-                ? lang === 'fil'
-                  ? 'Update sa Ulat'
-                  : 'Report Update'
-                : lang === 'fil'
-                  ? 'Update sa Aplikasyon'
-                  : 'Application Update'}{' '}
-              · <span className="font-mono">{popup.code}</span>
+            <div className="text-xs font-semibold text-[#B4D1BF]">
+              {popup.kind === 'report' ? 'Rescue Status Update' : 'Adoption Screening Update'} ·{' '}
+              <span className="font-mono">{popup.code}</span>
             </div>
             <div className="text-sm font-semibold text-white mt-0.5 truncate">{popup.label}</div>
-            <div className="text-xs text-stone-200 mt-0.5">{statusText(popup.status)}</div>
+            <div className="text-xs text-stone-200 mt-0.5">
+              {statusMeta(popup).label}: {popup.summaryNote || statusMeta(popup).description}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const target = popup.code;
+                setPopup(null);
+                triggerTrackLookup(target);
+              }}
+              className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#E8C5A8] hover:text-white cursor-pointer"
+            >
+              <span>Inspect live timeline</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
           <button
             type="button"

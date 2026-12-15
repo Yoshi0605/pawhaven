@@ -27,11 +27,30 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
-    function isAdmin() {
+    function hasActiveRole(targetRole) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == targetRole;
+    }
+
+    function isSuperAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'jhonrouvickatienza@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        request.auth.token.email in ['houtarouoreki521@gmail.com', 'jhonrouvickatienza@gmail.com'] ||
+        hasActiveRole('super_admin')
       );
+    }
+
+    function isStaff() {
+      return isSuperAdmin() || hasActiveRole('staff');
+    }
+
+    function isVet() {
+      return isSuperAdmin() || hasActiveRole('vet');
+    }
+
+    function isOpsMember() {
+      return isSuperAdmin() || hasActiveRole('staff') || hasActiveRole('vet');
     }
 
     function isValidId(id) {
@@ -42,8 +61,8 @@ service cloud.firestore {
       return code is string && code.size() >= 9 && code.size() <= 16 && code.matches('^(RP|AD)-[A-Z0-9]{6}$');
     }
 
-    function isValidDemoId(id) {
-      return id is string && id.size() >= 6 && id.size() <= 128 && id.matches('^demo_[a-zA-Z0-9_\\-\\.]{1,120}$');
+    function isValidEmergencyGuestId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 128 && id.matches('^guest_[a-zA-Z0-9_\\-\\.]{1,120}$');
     }
 
     function isOptionalString(val, maxLen) {
@@ -67,62 +86,87 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStaffRole(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'department', 'active', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'active', 'assignedBy', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['super_admin', 'staff', 'vet']
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 80
+        && data.active is bool
+        && data.assignedBy is string && data.assignedBy.size() >= 3 && data.assignedBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidAnimal(data) {
-      return data.keys().hasAll(['name', 'species', 'age', 'sex', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'species', 'age', 'sex', 'description', 'photo', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'medicalNotes', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['name', 'species', 'age', 'sex', 'careStage', 'vaccinated', 'rabiesVaccinated', 'dewormed', 'spayedNeutered', 'quarantineStatus', 'biteHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'species', 'breedOrType', 'age', 'sex', 'careStage', 'intakeDate', 'rescueCode', 'description', 'photo', 'vaccinated', 'rabiesVaccinated', 'rabiesDate', 'dewormed', 'spayedNeutered', 'quarantineStatus', 'biteHistory', 'medicalNotes', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.species is string && data.species.size() >= 1 && data.species.size() <= 40
+        && (!('breedOrType' in data) || isOptionalString(data.breedOrType, 60))
         && data.age is string && data.age.size() >= 1 && data.age.size() <= 40
         && data.sex in ['Male', 'Female']
-        && (!('description' in data) || isOptionalString(data.description, 1000))
+        && data.careStage in ['intake', 'rehabilitation', 'available', 'pending_adoption', 'adopted', 'sanctuary']
+        && (!('intakeDate' in data) || isOptionalString(data.intakeDate, 40))
+        && (!('rescueCode' in data) || isOptionalString(data.rescueCode, 20))
+        && (!('description' in data) || isOptionalString(data.description, 1200))
         && (!('photo' in data) || isOptionalString(data.photo, 400000))
-        && data.status in ['available', 'pending', 'adopted']
         && data.vaccinated is bool
         && data.rabiesVaccinated is bool
+        && (!('rabiesDate' in data) || isOptionalString(data.rabiesDate, 40))
+        && data.dewormed is bool
         && data.spayedNeutered is bool
-        && (!('medicalNotes' in data) || isOptionalString(data.medicalNotes, 500))
+        && data.quarantineStatus in ['cleared', 'quarantine', 'isolation']
+        && data.biteHistory in ['none', 'observed', 'incident_logged']
+        && (!('medicalNotes' in data) || isOptionalString(data.medicalNotes, 800))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidReport(data) {
-      return data.keys().hasAll(['code', 'accountId', 'accountType', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'stillThere', 'description', 'address', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'accountId', 'accountType', 'accountName', 'accountEmail', 'reporterName', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'stillThere', 'description', 'address', 'lat', 'lng', 'photo', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['code', 'accountId', 'accountType', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'aggressiveOrThreat', 'stillThere', 'description', 'address', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'accountId', 'accountType', 'accountName', 'accountEmail', 'reporterName', 'contact', 'species', 'animalCount', 'urgency', 'injured', 'aggressiveOrThreat', 'stillThere', 'description', 'address', 'barangay', 'lat', 'lng', 'placeId', 'photo', 'status', 'assignedStaffEmail', 'staffNotes', 'createdAt', 'updatedAt'])
         && isValidTrackingCode(data.code)
         && data.accountId is string && data.accountId.size() >= 3 && data.accountId.size() <= 128
-        && data.accountType in ['google', 'demo']
+        && data.accountType in ['google', 'emergency_guest']
         && (!('accountName' in data) || isOptionalString(data.accountName, 80))
         && (!('accountEmail' in data) || isOptionalString(data.accountEmail, 120))
         && (!('reporterName' in data) || isOptionalString(data.reporterName, 80))
         && data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120
         && data.species is string && data.species.size() >= 1 && data.species.size() <= 30
         && data.animalCount is int && data.animalCount >= 1 && data.animalCount <= 99
-        && data.urgency in ['Emergency', 'Needs help soon', 'Not urgent']
+        && data.urgency in ['Emergency', 'Urgent', 'Standard']
         && data.injured in ['Yes', 'No', 'Not sure']
+        && data.aggressiveOrThreat in ['Yes', 'No', 'Not sure']
         && data.stillThere in ['Yes', 'No', 'Not sure']
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
         && data.address is string && data.address.size() >= 3 && data.address.size() <= 400
+        && (!('barangay' in data) || isOptionalString(data.barangay, 120))
         && (!('lat' in data) || isOptionalNumber(data.lat))
         && (!('lng' in data) || isOptionalNumber(data.lng))
+        && (!('placeId' in data) || isOptionalString(data.placeId, 160))
         && (!('photo' in data) || isOptionalString(data.photo, 400000))
-        && data.status in ['new', 'dispatched', 'rescued', 'closed']
+        && data.status in ['new', 'verified', 'dispatched', 'rescued', 'closed']
+        && (!('assignedStaffEmail' in data) || isOptionalString(data.assignedStaffEmail, 120))
+        && (!('staffNotes' in data) || isOptionalString(data.staffNotes, 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidAdoptionRequest(data) {
-      return data.keys().hasAll(['code', 'animalId', 'animalName', 'accountId', 'accountType', 'applicantName', 'contact', 'age', 'city', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedPrivacy', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'animalId', 'animalName', 'accountId', 'accountType', 'accountEmail', 'applicantName', 'contact', 'age', 'city', 'occupation', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'otherPets', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedPrivacy', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['code', 'animalId', 'animalName', 'accountId', 'accountEmail', 'applicantName', 'contact', 'age', 'city', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedRabiesCompliance', 'agreedPrivacy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'animalId', 'animalName', 'accountId', 'accountEmail', 'applicantName', 'contact', 'age', 'city', 'occupation', 'housing', 'ownsOrRents', 'householdSize', 'hasYard', 'otherPets', 'experience', 'hoursAlone', 'visitTime', 'reason', 'agreedHomeVisit', 'agreedLifetimeCare', 'agreedRabiesCompliance', 'agreedPrivacy', 'status', 'reviewNotes', 'createdAt', 'updatedAt'])
         && isValidTrackingCode(data.code)
         && isValidId(data.animalId)
         && data.animalName is string && data.animalName.size() >= 1 && data.animalName.size() <= 80
         && data.accountId is string && data.accountId.size() >= 3 && data.accountId.size() <= 128
-        && data.accountType in ['google', 'demo']
-        && (!('accountEmail' in data) || isOptionalString(data.accountEmail, 120))
-        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 80
+        && data.accountEmail is string && data.accountEmail.size() >= 3 && data.accountEmail.size() <= 120
+        && data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 80
         && data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120
         && data.age is int && data.age >= 18 && data.age <= 120
-        && data.city is string && data.city.size() >= 1 && data.city.size() <= 120
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 120
         && (!('occupation' in data) || isOptionalString(data.occupation, 80))
         && data.housing in ['House', 'Apartment', 'Condo', 'Other']
         && data.ownsOrRents in ['Own', 'Rent']
@@ -132,33 +176,66 @@ service cloud.firestore {
         && data.experience is string && data.experience.size() >= 1 && data.experience.size() <= 60
         && data.hoursAlone is string && data.hoursAlone.size() >= 1 && data.hoursAlone.size() <= 60
         && data.visitTime in ['Anytime', 'Weekdays', 'Weekends']
-        && data.reason is string && data.reason.size() >= 10 && data.reason.size() <= 2000
+        && data.reason is string && data.reason.size() >= 15 && data.reason.size() <= 2000
         && data.agreedHomeVisit == true
         && data.agreedLifetimeCare == true
+        && data.agreedRabiesCompliance == true
         && data.agreedPrivacy == true
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['pending', 'screening', 'approved', 'rejected']
+        && (!('reviewNotes' in data) || isOptionalString(data.reviewNotes, 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidTrackingEntry(data, code) {
       return data.keys().hasAll(['code', 'kind', 'label', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'kind', 'label', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'kind', 'label', 'status', 'summaryNote', 'createdAt', 'updatedAt'])
         && data.code == code
         && isValidTrackingCode(data.code)
         && data.kind in ['report', 'adoption']
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
-        && data.status in ['new', 'dispatched', 'rescued', 'closed', 'pending', 'approved', 'rejected']
+        && data.status in ['new', 'verified', 'dispatched', 'rescued', 'closed', 'pending', 'screening', 'approved', 'rejected']
+        && (!('summaryNote' in data) || isOptionalString(data.summaryNote, 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120
+        && data.actorRole in ['super_admin', 'staff', 'vet']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetType in ['report', 'adoption', 'animal', 'staff_role', 'privacy_request', 'policy']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPrivacyRequest(data) {
+      return data.keys().hasAll(['accountId', 'accountEmail', 'requesterName', 'requestType', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'accountEmail', 'requesterName', 'requestType', 'targetCode', 'details', 'status', 'resolutionNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.accountId)
+        && data.accountEmail is string && data.accountEmail.size() >= 3 && data.accountEmail.size() <= 120
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+        && data.requestType in ['access', 'correction', 'deletion']
+        && (!('targetCode' in data) || isOptionalString(data.targetCode, 30))
+        && data.details is string && data.details.size() >= 10 && data.details.size() <= 1000
+        && data.status in ['pending', 'in_review', 'resolved']
+        && (!('resolutionNote' in data) || isOptionalString(data.resolutionNote, 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPublicStats(data) {
-      return data.keys().hasAll(['rescuedCount', 'adoptedCount', 'availableCount', 'updatedAt'])
-        && data.keys().hasOnly(['rescuedCount', 'adoptedCount', 'availableCount', 'updatedAt'])
+      return data.keys().hasAll(['rescuedCount', 'adoptedCount', 'availableCount', 'sanctuaryCount', 'activeReportsCount', 'updatedAt'])
+        && data.keys().hasOnly(['rescuedCount', 'adoptedCount', 'availableCount', 'sanctuaryCount', 'activeReportsCount', 'updatedAt'])
         && data.rescuedCount is int && data.rescuedCount >= 0
         && data.adoptedCount is int && data.adoptedCount >= 0
         && data.availableCount is int && data.availableCount >= 0
+        && data.sanctuaryCount is int && data.sanctuaryCount >= 0
+        && data.activeReportsCount is int && data.activeReportsCount >= 0
         && data.updatedAt is timestamp;
     }
 
@@ -168,16 +245,28 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Admin registry (read-only by owner)
-    match /admins/{userId} {
-      allow get: if isSignedIn() && request.auth.uid == userId;
-      allow list, create, update, delete: if false;
+    // Role-based access control directory
+    match /staff_roles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidStaffRole(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidStaffRole(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'department', 'active', 'assignedBy', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSuperAdmin();
     }
 
     // User Profiles
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isAdmin() || isOwner(userId));
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isStaff() || isOwner(userId));
+      allow list: if isSuperAdmin();
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
@@ -192,28 +281,30 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Animals Catalog (Public read, Admin write, Live-synced)
+    // Animals Registry (Public read; Staff/Admin create & manage careStage; Vet medical updates only)
     match /animals/{animalId} {
       allow get: if isValidId(animalId);
       allow list: if true;
       allow create: if isValidId(animalId)
-        && isAdmin()
+        && isStaff()
         && isValidAnimal(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(animalId)
-        && isAdmin()
         && isValidAnimal(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'species', 'age', 'sex', 'description', 'photo', 'status', 'vaccinated', 'rabiesVaccinated', 'spayedNeutered', 'medicalNotes', 'updatedAt'])
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
-      allow delete: if isValidId(animalId) && isAdmin();
+        && incoming().updatedAt == request.time
+        && (
+          (isStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'species', 'breedOrType', 'age', 'sex', 'careStage', 'intakeDate', 'rescueCode', 'description', 'photo', 'vaccinated', 'rabiesVaccinated', 'rabiesDate', 'dewormed', 'spayedNeutered', 'quarantineStatus', 'biteHistory', 'medicalNotes', 'updatedAt'])) ||
+          (isVet() && incoming().diff(existing()).affectedKeys().hasOnly(['vaccinated', 'rabiesVaccinated', 'rabiesDate', 'dewormed', 'spayedNeutered', 'quarantineStatus', 'biteHistory', 'medicalNotes', 'updatedAt']))
+        );
+      allow delete: if isValidId(animalId) && isSuperAdmin();
     }
 
     // Stray Animal Reports
     match /reports/{reportId} {
-      allow get: if isValidId(reportId) && (isAdmin() || (isVerifiedUser() && existing().accountId == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
+      allow get: if isValidId(reportId) && (isStaff() || (isVerifiedUser() && existing().accountId == request.auth.uid));
+      allow list: if isStaff() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
       allow create: if isValidId(reportId)
         && isValidReport(incoming())
         && reportId == incoming().code
@@ -222,44 +313,45 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isVerifiedUser() && incoming().accountType == 'google' && incoming().accountId == request.auth.uid) ||
-          (!isSignedIn() && incoming().accountType == 'demo' && isValidDemoId(incoming().accountId))
+          (!isSignedIn() && incoming().accountType == 'emergency_guest' && isValidEmergencyGuestId(incoming().accountId))
         );
       allow update: if isValidId(reportId)
         && isValidReport(incoming())
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && isStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedStaffEmail', 'staffNotes', 'updatedAt'])
         && incoming().createdAt == existing().createdAt
         && incoming().accountId == existing().accountId
         && incoming().code == existing().code
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(reportId) && isAdmin();
+      allow delete: if isValidId(reportId) && isSuperAdmin();
     }
 
-    // Adoption Requests
+    // Permanent Adoption Requests (Requires Verified Google Sign-In)
     match /adoption_requests/{requestId} {
-      allow get: if isValidId(requestId) && (isAdmin() || (isVerifiedUser() && existing().accountId == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
+      allow get: if isValidId(requestId) && (isStaff() || (isVerifiedUser() && existing().accountId == request.auth.uid));
+      allow list: if isStaff() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
       allow create: if isValidId(requestId)
+        && isVerifiedUser()
         && isValidAdoptionRequest(incoming())
         && requestId == incoming().code
+        && incoming().accountId == request.auth.uid
         && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/animals/$(incoming().animalId))
-        && (
-          (isVerifiedUser() && incoming().accountType == 'google' && incoming().accountId == request.auth.uid) ||
-          (!isSignedIn() && incoming().accountType == 'demo' && isValidDemoId(incoming().accountId))
-        );
+        && exists(/databases/$(database)/documents/animals/$(incoming().animalId));
       allow update: if isValidId(requestId)
         && isValidAdoptionRequest(incoming())
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNotes', 'updatedAt'])
         && incoming().createdAt == existing().createdAt
         && incoming().accountId == existing().accountId
         && incoming().animalId == existing().animalId
         && incoming().code == existing().code
-        && incoming().updatedAt == request.time;
-      allow delete: if isValidId(requestId) && isAdmin();
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isStaff() && incoming().status in ['pending', 'screening'])
+        );
+      allow delete: if isValidId(requestId) && isSuperAdmin();
     }
 
     // Zero-PII Tracking Status Projection
@@ -276,20 +368,53 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidTrackingCode(code)
         && isValidTrackingEntry(incoming(), code)
-        && isAdmin()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && isStaff()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'summaryNote', 'updatedAt'])
         && incoming().code == existing().code
         && incoming().kind == existing().kind
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
-      allow delete: if isValidTrackingCode(code) && isAdmin();
+      allow delete: if isValidTrackingCode(code) && isSuperAdmin();
+    }
+
+    // Immutable Operational Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isOpsMember();
+      allow list: if isOpsMember();
+      allow create: if isValidId(logId)
+        && isOpsMember()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Data Privacy Act (RA 10173) Access/Correction/Deletion Requests
+    match /privacy_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isSuperAdmin() || (isVerifiedUser() && existing().accountId == request.auth.uid));
+      allow list: if isSuperAdmin() || (isVerifiedUser() && resource.data.accountId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidPrivacyRequest(incoming())
+        && incoming().accountId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isSuperAdmin()
+        && isValidPrivacyRequest(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().accountId == existing().accountId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // Public Impact Stats
     match /stats/public {
       allow get: if true;
       allow list: if false;
-      allow create, update: if isAdmin()
+      allow create, update: if isStaff()
         && isValidPublicStats(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;

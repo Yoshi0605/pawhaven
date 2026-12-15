@@ -1,269 +1,465 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { LocateFixed, MapPin, Search } from 'lucide-react';
-import { useLanguage } from './LanguageProvider';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  APIProvider,
+  AdvancedMarker,
+  Map as GoogleMap,
+  MapMouseEvent,
+  Pin,
+  useMap,
+  useMapsLibrary,
+} from '@vis.gl/react-google-maps';
+import { LocateFixed, MapPin, RotateCw, Search } from 'lucide-react';
+import { notifyMapsQuotaExceeded } from './MapsQuotaBanner';
 
-const GMAP_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || '';
-const DEFAULT_CENTER = { lat: 14.5995, lng: 120.9842 };
-
-interface PickedLocation {
+export interface MapPickResult {
   lat: number;
   lng: number;
   address?: string;
+  barangay?: string;
+  placeId?: string;
 }
 
-declare global {
-  interface Window {
-    google?: {
-      maps?: {
-        Map: new (el: HTMLElement, opts: Record<string, unknown>) => {
-          setCenter: (pos: { lat: number; lng: number }) => void;
-          setZoom: (z: number) => void;
-          addListener: (evt: string, cb: (e: { latLng: { lat: () => number; lng: () => number } }) => void) => void;
-        };
-        Marker: new (opts: Record<string, unknown>) => {
-          setPosition: (pos: { lat: number; lng: number }) => void;
-          getPosition: () => { lat: () => number; lng: () => number };
-          addListener: (evt: string, cb: () => void) => void;
-        };
-        Geocoder: new () => {
-          geocode: (
-            req: Record<string, unknown>,
-            cb: (
-              results: Array<{
-                place_id: string;
-                formatted_address: string;
-                geometry: { location: { lat: () => number; lng: () => number } };
-              }>,
-              status: string,
-            ) => void,
-          ) => void;
-        };
-      };
-    };
+interface MapPickerProps {
+  apiKey?: string;
+  onPick: (pick: MapPickResult) => void;
+}
+
+const DEFAULT_CENTER = { lat: 14.5995, lng: 121.0117 }; // Default urban map center
+
+function extractComponent(
+  components: google.maps.places.AddressComponent[] | undefined,
+  typesToMatch: string[],
+): string {
+  if (!components) return '';
+  for (const comp of components) {
+    if (comp.types.some((t) => typesToMatch.includes(t))) {
+      return comp.longText || comp.shortText || '';
+    }
   }
+  return '';
 }
 
-export default function MapPicker({ onPick }: { onPick: (loc: PickedLocation) => void }) {
-  const { lang } = useLanguage();
-  const el = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<InstanceType<NonNullable<NonNullable<Window['google']>['maps']>['Map']> | null>(null);
-  const pinRef = useRef<InstanceType<NonNullable<NonNullable<Window['google']>['maps']>['Marker']> | null>(null);
+function useAutocompleteSuggestions(inputString: string) {
+  const placesLib = useMapsLibrary('places');
+  const sessionTokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
+  const lastFetchedKeyRef = useRef<string | null>(null);
 
-  const [queryText, setQueryText] = useState('');
-  const [results, setResults] = useState<Array<{ place_id: string; display_name: string; lat: number; lng: number }>>([]);
-  const [note, setNote] = useState('');
+  const [suggestions, setSuggestions] = useState<google.maps.places.AutocompleteSuggestion[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
-  const reverseLookup = async (lat: number, lng: number): Promise<string> => {
-    if (!GMAP_KEY || !window.google?.maps) return '';
-    try {
-      const geocoder = new window.google.maps.Geocoder();
-      return await new Promise((resolve) => {
-        geocoder.geocode({ location: { lat, lng } }, (res, status) => {
-          resolve(status === 'OK' && res?.[0] ? res[0].formatted_address : '');
-        });
-      });
-    } catch {
-      return '';
-    }
-  };
-
-  const placePin = async (lat: number, lng: number, zoom?: number, knownAddress?: string) => {
-    const g = window.google?.maps;
-    if (g && mapRef.current) {
-      const pos = { lat, lng };
-      mapRef.current.setCenter(pos);
-      if (zoom) mapRef.current.setZoom(zoom);
-      if (!pinRef.current) {
-        pinRef.current = new g.Marker({ position: pos, map: mapRef.current, draggable: true });
-        pinRef.current.addListener('dragend', () => {
-          const p = pinRef.current?.getPosition();
-          if (p) placePin(p.lat(), p.lng());
-        });
-      } else {
-        pinRef.current.setPosition(pos);
-      }
-    }
-
-    const resolvedAddress = knownAddress || (await reverseLookup(lat, lng));
-    setNote(
-      resolvedAddress
-        ? lang === 'fil'
-          ? 'Naka-pin na ang lokasyon.'
-          : 'Location pinned.'
-        : lang === 'fil'
-          ? 'Nakuha ang GPS. Pakikumpirma ang street o landmark sa ibaba.'
-          : 'GPS captured. Confirm or refine the address below.',
-    );
-    onPick({ lat, lng, address: resolvedAddress || undefined });
-  };
+  const trimmed = inputString.trim();
 
   useEffect(() => {
-    if (!GMAP_KEY) return;
+    if (!placesLib) return;
 
-    let dead = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-
-    const initMap = () => {
-      if (dead || mapRef.current || !el.current || !window.google?.maps) return;
-      const g = window.google.maps;
-      mapRef.current = new g.Map(el.current, {
-        center: DEFAULT_CENTER,
-        zoom: 12,
-        mapTypeControl: false,
-        streetViewControl: false,
-        fullscreenControl: false,
-        gestureHandling: 'greedy',
-      });
-      pinRef.current = new g.Marker({ position: DEFAULT_CENTER, map: mapRef.current, draggable: true });
-      pinRef.current.addListener('dragend', () => {
-        const p = pinRef.current?.getPosition();
-        if (p) placePin(p.lat(), p.lng());
-      });
-      mapRef.current.addListener('click', (e) => placePin(e.latLng.lat(), e.latLng.lng()));
-    };
-
-    if (window.google?.maps) {
-      initMap();
-    } else {
-      if (!document.getElementById('gmaps-js')) {
-        const s = document.createElement('script');
-        s.id = 'gmaps-js';
-        s.src = `https://maps.googleapis.com/maps/api/js?key=${GMAP_KEY}&libraries=places`;
-        s.async = true;
-        s.defer = true;
-        document.head.appendChild(s);
-      }
-      timer = setInterval(() => {
-        if (window.google?.maps) {
-          if (timer) clearInterval(timer);
-          initMap();
-        }
-      }, 200);
-    }
-
-    return () => {
-      dead = true;
-      if (timer) clearInterval(timer);
-      mapRef.current = null;
-      pinRef.current = null;
-    };
-  }, []);
-
-  const handleUseLocation = () => {
-    if (!navigator.geolocation) {
-      setNote(lang === 'fil' ? 'Hindi suportado ang GPS sa device na ito.' : 'Geolocation is not supported on this device.');
+    if (trimmed.length < 3) {
+      lastFetchedKeyRef.current = null;
+      setSuggestions((prev) => (prev.length > 0 ? [] : prev));
+      setError(null);
+      setIsLoading(false);
       return;
     }
-    setNote(lang === 'fil' ? 'Kinukuha ang iyong GPS...' : 'Getting your GPS coordinates...');
+
+    const requestKey = `${trimmed}::${retryCount}`;
+    if (lastFetchedKeyRef.current === requestKey) return;
+
+    let cancelled = false;
+    let completed = false;
+
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      lastFetchedKeyRef.current = requestKey;
+
+      const { AutocompleteSessionToken, AutocompleteSuggestion } = placesLib;
+      if (!sessionTokenRef.current) {
+        sessionTokenRef.current = new AutocompleteSessionToken();
+      }
+
+      setIsLoading(true);
+      setError(null);
+
+      const request: google.maps.places.AutocompleteRequest = {
+        input: trimmed,
+        sessionToken: sessionTokenRef.current,
+        includedRegionCodes: ['ph'],
+        locationBias: {
+          center: DEFAULT_CENTER,
+          radius: 15000,
+        },
+      };
+
+      AutocompleteSuggestion.fetchAutocompleteSuggestions(request)
+        .then((res) => {
+          if (cancelled) return;
+          completed = true;
+          setSuggestions(res.suggestions);
+          setIsLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          completed = true;
+          setSuggestions([]);
+          setIsLoading(false);
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/429|RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|Quota/i.test(msg)) {
+            notifyMapsQuotaExceeded();
+          }
+          setError('Search suggestions unavailable. You can still pin the map or type the street.');
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      if (!completed) {
+        if (lastFetchedKeyRef.current === requestKey) {
+          lastFetchedKeyRef.current = null;
+        }
+        setIsLoading(false);
+      }
+    };
+  }, [placesLib, trimmed, retryCount]);
+
+  const retry = useCallback(() => {
+    lastFetchedKeyRef.current = null;
+    setError(null);
+    setRetryCount((c) => c + 1);
+  }, []);
+
+  const resetSession = useCallback(() => {
+    sessionTokenRef.current = null;
+    lastFetchedKeyRef.current = null;
+    setSuggestions([]);
+    setError(null);
+    setIsLoading(false);
+  }, []);
+
+  return { suggestions, isLoading, error, retry, resetSession };
+}
+
+function InteractiveMapSurface({ onPick }: { onPick: (pick: MapPickResult) => void }) {
+  const map = useMap();
+  const placesLib = useMapsLibrary('places');
+
+  const [pinPos, setPinPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [searchInput, setSearchInput] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [geocoding, setGeocoding] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
+
+  const onPickRef = useRef(onPick);
+  useEffect(() => {
+    onPickRef.current = onPick;
+  }, [onPick]);
+
+  const { suggestions, isLoading, error, retry, resetSession } =
+    useAutocompleteSuggestions(searchInput);
+
+  const reverseGeocodeAndEmit = useCallback(async (lat: number, lng: number) => {
+    setGeocoding(true);
+    setStatusNote('');
+    try {
+      const res = await fetch(
+        `/api/maps/geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+      );
+      const data = (await res.json()) as {
+        found?: boolean;
+        formattedAddress?: string;
+        barangay?: string;
+        placeId?: string;
+        error?: string;
+      };
+
+      if (res.status === 429 || data.error === 'QUOTA_EXHAUSTED') {
+        notifyMapsQuotaExceeded();
+        setStatusNote('GPS coordinates saved. Address lookup quota reached, please type street details.');
+        onPickRef.current({ lat, lng });
+        return;
+      }
+
+      if (res.ok && data.found) {
+        onPickRef.current({
+          lat,
+          lng,
+          address: data.formattedAddress || undefined,
+          barangay: data.barangay || undefined,
+          placeId: data.placeId || undefined,
+        });
+      } else {
+        onPickRef.current({ lat, lng });
+      }
+    } catch {
+      onPickRef.current({ lat, lng });
+    } finally {
+      setGeocoding(false);
+    }
+  }, []);
+
+  const handleSelectSuggestion = async (
+    suggestion: google.maps.places.AutocompleteSuggestion,
+  ) => {
+    if (!placesLib || !suggestion.placePrediction) return;
+    const place = suggestion.placePrediction.toPlace();
+    try {
+      await place.fetchFields({
+        fields: ['location', 'formattedAddress', 'addressComponents', 'id'],
+      });
+
+      const loc = place.location;
+      if (!loc) return;
+      const lat = typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat);
+      const lng = typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng);
+
+      setPinPos({ lat, lng });
+      setSearchInput('');
+      resetSession();
+      map?.panTo({ lat, lng });
+      map?.setZoom(17);
+
+      const barangay = extractComponent(place.addressComponents, [
+        'sublocality_level_2',
+        'sublocality_level_1',
+        'sublocality',
+        'neighborhood',
+      ]);
+
+      onPickRef.current({
+        lat,
+        lng,
+        address: place.formattedAddress || undefined,
+        barangay: barangay || undefined,
+        placeId: place.id || undefined,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/429|RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT/i.test(msg)) {
+        notifyMapsQuotaExceeded();
+      }
+      setStatusNote('Unable to fetch place details. Click directly on the map to pin.');
+    }
+  };
+
+  const handleMapClick = (e: MapMouseEvent) => {
+    const latLng = e.detail?.latLng;
+    if (!latLng) return;
+    const next = { lat: latLng.lat, lng: latLng.lng };
+    setPinPos(next);
+    void reverseGeocodeAndEmit(next.lat, next.lng);
+  };
+
+  const handleMarkerDragEnd = (e: google.maps.MapMouseEvent) => {
+    const latLng = e.latLng;
+    if (!latLng) return;
+    const next = { lat: latLng.lat(), lng: latLng.lng() };
+    setPinPos(next);
+    void reverseGeocodeAndEmit(next.lat, next.lng);
+  };
+
+  const handleUseCurrentGps = () => {
+    if (!navigator.geolocation) {
+      setStatusNote('Browser GPS is not supported on this device. Click the map to drop a pin.');
+      return;
+    }
+    setLocating(true);
+    setStatusNote('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        placePin(pos.coords.latitude, pos.coords.longitude, 17);
+        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setPinPos(next);
+        map?.panTo(next);
+        map?.setZoom(17);
+        setLocating(false);
+        void reverseGeocodeAndEmit(next.lat, next.lng);
       },
-      () =>
-        setNote(
-          lang === 'fil'
-            ? 'Hindi pinayagan ang GPS. Pakilagay ang street o landmark sa ibaba.'
-            : 'Location permission denied. Enter the street or landmark below.',
-        ),
+      () => {
+        setLocating(false);
+        setStatusNote(
+          'Location permission denied or unavailable. Search a street above or tap the map.',
+        );
+      },
       { enableHighAccuracy: true, timeout: 10000 },
     );
   };
 
-  const handleSearch = () => {
-    if (!queryText.trim()) return;
-    if (!GMAP_KEY || !window.google?.maps) {
-      setNote(
-        lang === 'fil'
-          ? 'Ilagay ang eksaktong address o gamitin ang GPS button.'
-          : 'Type the exact address below or tap Use Current GPS.',
-      );
-      return;
-    }
-    const geocoder = new window.google.maps.Geocoder();
-    geocoder.geocode({ address: `${queryText}, Philippines` }, (res, status) => {
-      if (status !== 'OK' || !res?.length) {
-        setNote(lang === 'fil' ? 'Walang nahanap na lugar. Subukan ang kalapit na landmark.' : 'No matching location found. Try a nearby landmark.');
-        return;
-      }
-      setResults(
-        res.slice(0, 5).map((r) => ({
-          place_id: r.place_id,
-          display_name: r.formatted_address,
-          lat: r.geometry.location.lat(),
-          lng: r.geometry.location.lng(),
-        })),
-      );
-    });
-  };
-
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {GMAP_KEY && (
-          <div className="flex flex-1 min-w-[200px] gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-stone-600 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={queryText}
-                onChange={(e) => setQueryText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSearch();
-                  }
-                }}
-                placeholder={lang === 'fil' ? 'Hanapin ang street o barangay' : 'Search street or barangay'}
-                aria-label="Search street or barangay"
-                className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-400 rounded-lg bg-white text-zinc-900 focus:outline-none focus:ring-2 focus:ring-violet-700"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleSearch}
-              className="px-3.5 py-2 text-sm font-semibold bg-[#22133B] hover:bg-[#311C54] text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {lang === 'fil' ? 'Hanapin' : 'Find'}
-            </button>
-          </div>
-        )}
+    <div className="space-y-2.5">
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-stone-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search street, barangay, or landmark..."
+            aria-label="Search street or landmark"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-lg text-[#23332C] placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#3E6F58]"
+          />
+          {suggestions.length > 0 && (
+            <ul className="absolute left-0 right-0 mt-1 z-30 bg-white border border-stone-200 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-stone-100">
+              {suggestions.map((suggestion, idx) => {
+                const pred = suggestion.placePrediction;
+                if (!pred) return null;
+                return (
+                  <li key={pred.placeId || idx}>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectSuggestion(suggestion)}
+                      className="w-full text-left px-3.5 py-2.5 text-xs hover:bg-emerald-50 text-[#23332C] flex items-start gap-2 cursor-pointer"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-[#3E6F58] shrink-0 mt-0.5" />
+                      <span>{pred.text.text}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
         <button
           type="button"
-          onClick={handleUseLocation}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-violet-50 hover:bg-violet-100 text-violet-950 border border-violet-700 rounded-lg transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={handleUseCurrentGps}
+          disabled={locating}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#3E6F58] hover:bg-[#315946] text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
         >
-          <LocateFixed className="w-4 h-4 text-violet-800" />
-          {lang === 'fil' ? 'Gamitin ang Kasalukuyang GPS' : 'Use Current GPS'}
+          <LocateFixed className="w-3.5 h-3.5" />
+          {locating ? 'Locating...' : 'Use Current GPS'}
         </button>
       </div>
 
-      {results.length > 0 && (
-        <div className="border border-violet-200 rounded-lg divide-y divide-violet-100 bg-white overflow-hidden animate-fade-up">
-          {results.map((r) => (
-            <button
-              key={r.place_id}
-              type="button"
-              onClick={() => {
-                setResults([]);
-                setQueryText('');
-                placePin(r.lat, r.lng, 17, r.display_name);
-              }}
-              className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-violet-50 flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <MapPin className="w-3.5 h-3.5 text-violet-800 shrink-0" />
-              <span className="truncate">{r.display_name}</span>
-            </button>
-          ))}
+      {error && (
+        <div className="flex items-center justify-between gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={retry}
+            className="inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer"
+          >
+            <RotateCw className="w-3 h-3" />
+            Retry
+          </button>
         </div>
       )}
 
-      {GMAP_KEY ? (
-        <div ref={el} className="w-full h-56 rounded-lg border border-violet-200 bg-violet-100" />
-      ) : null}
+      <div className="relative h-64 sm:h-72 w-full rounded-xl overflow-hidden border border-stone-300 bg-stone-100">
+        <GoogleMap
+          mapId="DEMO_MAP_ID"
+          defaultCenter={DEFAULT_CENTER}
+          defaultZoom={15}
+          gestureHandling="greedy"
+          streetViewControl={false}
+          mapTypeControl={false}
+          fullscreenControl={false}
+          onClick={handleMapClick}
+          internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+        >
+          {pinPos && (
+            <AdvancedMarker
+              position={pinPos}
+              draggable
+              onDragEnd={handleMarkerDragEnd}
+              title="Pinned animal sighting location"
+            >
+              <Pin background="#3E6F58" glyphColor="#FFFFFF" borderColor="#23332C" />
+            </AdvancedMarker>
+          )}
+        </GoogleMap>
 
-      {note && <p className="text-xs font-medium text-zinc-700">{note}</p>}
+        {(isLoading || geocoding) && (
+          <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-md bg-white/95 border border-stone-200 text-[11px] font-medium text-[#23332C] shadow-xs">
+            {geocoding ? 'Resolving street address...' : 'Searching places...'}
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+        <span>Tap anywhere on the map or drag the pin to refine exact rescue coordinates.</span>
+        {pinPos && (
+          <span className="font-mono font-semibold text-[#3E6F58] tabular-nums">
+            {pinPos.lat.toFixed(5)}, {pinPos.lng.toFixed(5)}
+          </span>
+        )}
+      </div>
+
+      {statusNote && (
+        <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          {statusNote}
+        </p>
+      )}
     </div>
+  );
+}
+
+export default function MapPicker({ apiKey: propKey, onPick }: MapPickerProps) {
+  const [resolvedKey, setResolvedKey] = useState((propKey || '').trim());
+  const [checkedRuntime, setCheckedRuntime] = useState(Boolean(propKey?.trim()));
+
+  useEffect(() => {
+    if (propKey?.trim()) {
+      setResolvedKey(propKey.trim());
+      setCheckedRuntime(true);
+      return;
+    }
+    let active = true;
+    fetch('/api/maps/config')
+      .then((r) => r.json())
+      .then((data: { apiKey?: string }) => {
+        if (!active) return;
+        if (data.apiKey) setResolvedKey(data.apiKey);
+        setCheckedRuntime(true);
+      })
+      .catch(() => {
+        if (active) setCheckedRuntime(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [propKey]);
+
+  const handleFallbackGps = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      onPick({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+    });
+  };
+
+  if (!checkedRuntime) {
+    return (
+      <div className="h-64 rounded-xl border border-stone-200 bg-stone-100 flex items-center justify-center text-xs text-stone-600">
+        Loading interactive rescue map...
+      </div>
+    );
+  }
+
+  if (!resolvedKey) {
+    return (
+      <div className="rounded-xl border border-stone-300 bg-[#FAF8F4] p-4 space-y-2.5 text-xs text-stone-700">
+        <div className="font-semibold text-[#23332C]">
+          Interactive map unavailable: GPS coordinates &amp; manual address active
+        </div>
+        <p>
+          You can still capture device GPS coordinates or type the street, barangay, and nearby
+          landmark below.
+        </p>
+        <button
+          type="button"
+          onClick={handleFallbackGps}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#3E6F58] text-white rounded-md font-semibold cursor-pointer"
+        >
+          <LocateFixed className="w-3.5 h-3.5" />
+          Capture GPS Coordinates
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <APIProvider apiKey={resolvedKey} language="en" region="PH">
+      <InteractiveMapSurface onPick={onPick} />
+    </APIProvider>
   );
 }

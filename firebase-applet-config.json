@@ -1,12 +1,12 @@
 {
-  "projectId": "pristine-exchange-p0z9n",
-  "appId": "1:451958873269:web:8f07f367c20fbba7cf72fc",
-  "apiKey": "AIzaSyBH06o6N43xrDC_r_VDEisDNeoUUe7bMRQ",
-  "authDomain": "pristine-exchange-p0z9n.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-pawhaven-edac692d-884a-4e79-9593-5c18d9551e74",
-  "storageBucket": "pristine-exchange-p0z9n.firebasestorage.app",
-  "messagingSenderId": "451958873269",
+  "projectId": "gen-lang-client-0251121224",
+  "appId": "1:1013858184641:web:e0f35f8620aa7967151340",
+  "apiKey": "AIzaSyCaFrRh9ctDuoeUUk0ObGN0gJ311QZd0AE",
+  "authDomain": "gen-lang-client-0251121224.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-pawhaven-4af2ef05-d1d3-41b9-ba4e-15acd1f62eab",
+  "storageBucket": "gen-lang-client-0251121224.firebasestorage.app",
+  "messagingSenderId": "1013858184641",
   "measurementId": "",
-  "oAuthClientId": "451958873269-8bmsr31vs34mdbdetnbhaphn8p4q6gip.apps.googleusercontent.com",
+  "oAuthClientId": "1013858184641-ja8nuanng1gcb9dkarn2tqr0ug38m5nt.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
